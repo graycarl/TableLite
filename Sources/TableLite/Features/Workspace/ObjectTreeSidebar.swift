@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// 左侧栏：库切换器 + 对象搜索 + 对象树 + 查询历史 / Console Log 入口。
+/// 左侧栏：库切换器 + 对象搜索 + 对象树。
 ///
 /// 布局见 `specs/02-workspace.md` §1、§5，线框见 `manual/02-workspace.html`。
 ///
@@ -143,7 +143,8 @@ struct ObjectTreeSidebar: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 12)
                 Text(group.title)
-                    .font(.callout.weight(.medium))
+                    .font(AppFont.secondary.weight(.medium))
+                    .foregroundStyle(.secondary)
                 Spacer()
             }
             .contentShape(Rectangle())
@@ -154,23 +155,35 @@ struct ObjectTreeSidebar: View {
     }
 
     private func objectRow(_ object: TableInfo) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: object.kind == .view ? "eye" : "tablecells")
-                .font(.caption)
-                .foregroundStyle(object.kind == .view ? .purple : .secondary)
-                .frame(width: 14)
-            Text(object.name)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 0)
-        }
-        .padding(.leading, 28)
-        .padding(.trailing, 10)
-        .padding(.vertical, 3)
-        .contentShape(Rectangle())
-        .onTapGesture {
+        let isCurrent = ObjectTreeModel.isCurrent(object, for: session.activeTab?.kind)
+        return Button {
             open(object, forceNew: false)
+        } label: {
+            HStack(spacing: AppSpacing.xs) {
+                Image(systemName: object.kind == .view ? "eye" : "tablecells")
+                    .font(AppFont.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 14)
+                Text(object.name)
+                    .font(AppFont.body.weight(isCurrent ? .semibold : .regular))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, AppSpacing.xxl)
+            .padding(.trailing, AppSpacing.xxs)
+            .frame(height: 27)
+            .background {
+                if isCurrent {
+                    RoundedRectangle(cornerRadius: AppRadius.m)
+                        .fill(Color.primary.opacity(0.08))
+                }
+            }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+        .padding(.horizontal, AppSpacing.s)
         .contextMenu {
             contextMenu(for: object)
         }

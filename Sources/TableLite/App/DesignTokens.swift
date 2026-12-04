@@ -80,6 +80,25 @@ enum AppColor {
     static let rowSeparator = Color(nsColor: AppNSColor.rowSeparator)
 }
 
+@MainActor
+enum AppImage {
+    /// 网格和字段栏共用的左上角改动标记；没有对应的系统符号。
+    static let editCorner: NSImage = {
+        let image = NSImage(size: NSSize(width: 7, height: 7), flipped: true) { rect in
+            let path = NSBezierPath()
+            path.move(to: NSPoint(x: rect.minX, y: rect.minY))
+            path.line(to: NSPoint(x: rect.maxX, y: rect.minY))
+            path.line(to: NSPoint(x: rect.minX, y: rect.maxY))
+            path.close()
+            NSColor.black.setFill()
+            path.fill()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }()
+}
+
 /// 尺寸刻度：表格行高、侧栏行高、工具栏控件高度。
 enum AppMetrics {
     static let tableRowHeight: CGFloat = 26

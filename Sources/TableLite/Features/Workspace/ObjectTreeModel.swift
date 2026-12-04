@@ -72,6 +72,11 @@ enum ObjectTreeModel {
     /// 「仅显示前 N 项」提示文案。
     static var truncationHint: String { "仅显示前 \(displayLimit) 项，请用上方搜索框查找" }
 
+    /// 当前项取自活动标签，不与侧栏点击顺序绑定；不同库的同名对象不能串亮。
+    static func isCurrent(_ object: TableInfo, for tab: TabKind?) -> Bool {
+        tab?.database == object.database && tab?.objectName == object.name
+    }
+
     /// 大小写不敏感的子串过滤。
     static func filtered(_ objects: [TableInfo], query: String) -> [TableInfo] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)

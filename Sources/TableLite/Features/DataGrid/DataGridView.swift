@@ -147,8 +147,15 @@ final class DataGridCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         }
         return cachedRows
     }
-    /// 当前焦点列（网格自己维护；键盘 ← → 与点击都会更新）。
+    /// 当前焦点列；点行号选整行时为 nil。
     private var focusedColumnName: String?
+
+    private struct CellPosition: Equatable {
+        let row: Int
+        let column: Int
+    }
+
+    private var focusOutline: CellPosition?
     private var contextRow: Int = -1
     private var contextColumn: Int = -1
 
@@ -487,6 +494,9 @@ final class DataGridCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
             isEdited: cellModel.isEdited,
             isForeignKey: isForeignKey
         )
+        cell.setFocusOutline(
+            focusOutline?.row == row && focusOutline?.column == columnIndexByIdentifier[tableColumn.identifier]
+        )
         return cell
     }
 
@@ -626,9 +636,10 @@ final class DataGridCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
               column > 0, column < sender.tableColumns.count else { return }
         let gridRow = viewModel.gridRows[row]
         let columnName = sender.tableColumns[column].identifier.rawValue
+        focusedColumnName = columnName
+        updateFocusOutline(row: row, columnName: columnName)
         // 可编辑表：双击跳到字段栏对应字段；不可编辑表：打开快速查看（`specs/04-data-editing.md` §2 / §3）。
         if viewModel.isEditingEnabled, gridRow.changeKind != .deletion {
-            focusedColumnName = columnName
             viewModel.focusInspector(rowID: gridRow.id, column: columnName)
         } else {
             presentQuickLook(rowID: gridRow.id, column: columnName)
@@ -678,12 +689,40 @@ final class DataGridCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         let focusedID = (focusedIndex >= 0 && focusedIndex < rowsSnapshot.count)
             ? rowsSnapshot[focusedIndex].id
             : ids.first
-        let column = focusedColumnName
-        // 焦点列若被隐藏，回落到第一列。
-        let resolvedColumn = column.flatMap { name in
-            viewModel.visibleColumns.contains { $0.name == name } ? name : nil
-        } ?? viewModel.visibleColumns.first?.name
-        viewModel.updateSelection(rowIDs: ids, focusedRowID: focusedID, focusedColumn: resolvedColumn)
+        focusedColumnName = visibleFocusColumn(focusedColumnName)
+        updateFocusOutline(row: focusedIndex, columnName: focusedColumnName)
+        viewModel.updateSelection(
+            rowIDs: ids,
+            focusedRowID: focusedID,
+            focusedColumn: focusedID == nil ? nil : focusedColumnName
+        )
+    }
+
+    private func visibleFocusColumn(_ name: String?) -> String? {
+        // nil 是整行选中，不应给第一列偷偷画一个焦点框。
+        guard let name else { return nil }
+        if columnIndexByIdentifier[.init(name)] != nil { return name }
+        return tableView?.tableColumns.dropFirst().first?.identifier.rawValue
+    }
+
+    private func updateFocusOutline(row: Int, columnName: String?) {
+        guard let tableView else { return }
+        let previous = focusOutline
+        if row >= 0, let columnName, let column = columnIndexByIdentifier[.init(columnName)] {
+            focusOutline = CellPosition(row: row, column: column)
+        } else {
+            focusOutline = nil
+        }
+        guard previous != focusOutline else { return }
+
+        // 只碰已经物化的两格。屏外格在 viewFor 中跟上，不额外重载列窗口。
+        func cell(at position: CellPosition?) -> GridCellView? {
+            guard let position, position.row < tableView.numberOfRows,
+                  position.column < tableView.numberOfColumns else { return nil }
+            return tableView.view(atColumn: position.column, row: position.row, makeIfNecessary: false) as? GridCellView
+        }
+        cell(at: previous)?.setFocusOutline(false)
+        cell(at: focusOutline)?.setFocusOutline(true)
     }
 
     private func applySelectionFromViewModel() {
@@ -699,12 +738,15 @@ final class DataGridCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         }
         if let focusedRowID = viewModel.focusedRowID,
            let index = rowsSnapshot.firstIndex(where: { $0.id == focusedRowID }) {
-            focusedColumnName = viewModel.focusedColumn ?? focusedColumnName
+            focusedColumnName = visibleFocusColumn(viewModel.focusedColumn)
             if tableView.selectedRow != index {
                 isApplyingSelection = true
                 tableView.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: true)
                 isApplyingSelection = false
             }
+            updateFocusOutline(row: index, columnName: focusedColumnName)
+        } else {
+            updateFocusOutline(row: -1, columnName: nil)
         }
     }
 
@@ -747,21 +789,29 @@ final class DataGridCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
 
     func moveFocusColumn(delta: Int) {
         let names = viewModel.visibleColumns.map(\.name)
-        guard !names.isEmpty else { return }
-        let current = focusedColumnName.flatMap { names.firstIndex(of: $0) } ?? 0
+        guard let name = focusedColumnName, let current = names.firstIndex(of: name) else {
+            moveFocus(toColumn: names.first)
+            return
+        }
         let target = min(max(current + delta, 0), names.count - 1)
-        focusedColumnName = names[target]
-        pushSelection()
+        moveFocus(toColumn: names[target])
     }
 
     func moveFocusToFirstColumn() {
-        focusedColumnName = viewModel.visibleColumns.first?.name
-        pushSelection()
+        moveFocus(toColumn: viewModel.visibleColumns.first?.name)
     }
 
     func moveFocusToLastColumn() {
-        focusedColumnName = viewModel.visibleColumns.last?.name
+        moveFocus(toColumn: viewModel.visibleColumns.last?.name)
+    }
+
+    private func moveFocus(toColumn name: String?) {
+        guard let tableView, let name else { return }
+        focusedColumnName = name
         pushSelection()
+        if let column = columnIndexByIdentifier[.init(name)] {
+            tableView.scrollColumnToVisible(column)
+        }
     }
 
     /// `⌘↑`：跳到已加载数据首行（`specs/02-workspace.md` §9）。
@@ -1186,9 +1236,11 @@ final class DataGridTableView: NSTableView {
 
 // MARK: - 行与表头子类
 
-/// 只负责「新增 / 修改 / 删除」这种整行特例底色；隔行底色与网格线交给 `GridCanvasView`
-/// 一次画完（`docs/tech-designs/07-data-grid.md` §4.1）。
+/// 整行状态与选中淡底；隔行底色和网格线交给 `GridCanvasView`（`07-data-grid.md` §4.1）。
 final class TableRowView: NSTableRowView {
+
+    private static let emphasizedSelectionColor = NSColor.controlAccentColor.withDynamicAlpha(0.12)
+    private static let subduedSelectionColor = NSColor.controlAccentColor.withDynamicAlpha(0.07)
 
     /// 整行特例底色；`nil` 表示这一行不额外铺色（隔行底色画在下面一层）。
     var fillColor: NSColor?
@@ -1196,6 +1248,16 @@ final class TableRowView: NSTableRowView {
     override func drawBackground(in dirtyRect: NSRect) {
         guard let fillColor else { return }
         fillColor.setFill()
+        dirtyRect.fill()
+    }
+
+    // 淡底仍用普通文字样式；改动标记与焦点轮廓绘制在它上方。
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+
+    override func drawSelection(in dirtyRect: NSRect) {
+        guard isSelected else { return }
+        let color = isEmphasized ? Self.emphasizedSelectionColor : Self.subduedSelectionColor
+        color.setFill()
         dirtyRect.fill()
     }
 }
@@ -1258,6 +1320,7 @@ final class GridCellView: NSTableCellView {
     /// 最近一次配置的行状态；外观切换时按新外观重算底色（`06-ui-layer.md` §9）。
     private var changeKind: GridRowChangeKind?
     private var isEdited = false
+    private var drawsFocusOutline = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1301,18 +1364,15 @@ final class GridCellView: NSTableCellView {
 
         checkboxButton?.isHidden = true
 
-        editMarker.image = NSImage(
-            systemSymbolName: "arrowtriangle.up.left.fill",
-            accessibilityDescription: "已修改"
-        )
-        editMarker.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 7, weight: .semibold)
+        editMarker.image = AppImage.editCorner
+        editMarker.setAccessibilityLabel("已修改")
         editMarker.contentTintColor = .systemOrange
         editMarker.translatesAutoresizingMaskIntoConstraints = false
         editMarker.isHidden = true
         addSubview(editMarker)
         NSLayoutConstraint.activate([
-            editMarker.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
-            editMarker.topAnchor.constraint(equalTo: topAnchor, constant: 1),
+            editMarker.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            editMarker.topAnchor.constraint(equalTo: topAnchor, constant: 2),
         ])
     }
 
@@ -1400,6 +1460,8 @@ final class GridCellView: NSTableCellView {
     /// 外键 `↗` 是否可见；供单测断言。
     var isForeignKeyIndicatorVisible: Bool { !foreignKeyArrow.isHidden }
 
+    var isEditMarkerVisible: Bool { !editMarker.isHidden && editMarker.image != nil }
+
     /// 已修改单元格橙色底 + 左上角小三角（`specs/04-data-editing.md` §3、`07-data-grid.md` §4）。
     private func applyEditingBackground(changeKind: GridRowChangeKind?, isEdited: Bool) {
         self.changeKind = changeKind
@@ -1419,10 +1481,28 @@ final class GridCellView: NSTableCellView {
         editMarker.isHidden = !isModified
     }
 
+    func setFocusOutline(_ visible: Bool) {
+        guard drawsFocusOutline != visible else { return }
+        drawsFocusOutline = visible
+        updateOutlineLayer()
+    }
+
+    private func updateOutlineLayer() {
+        guard let layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer.borderColor = drawsFocusOutline ? NSColor.controlAccentColor.cgColor : nil
+        }
+        layer.borderWidth = drawsFocusOutline ? 1.5 : 0
+        CATransaction.commit()
+    }
+
     /// `cgColor` 是快照，不会随外观自动更新（`06-ui-layer.md` §9），外观变了要重算。
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyEditingBackground(changeKind: changeKind, isEdited: isEdited)
+        if drawsFocusOutline { updateOutlineLayer() }
     }
 
     private func alignment(for alignment: CellAlignment) -> NSTextAlignment {

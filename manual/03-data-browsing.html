@@ -199,6 +199,8 @@
 </tbody>
 </table>
 
+<p>选中的行有淡底，当前单元格另外用轮廓标出。点行号只选整行，不会在某个数据格画轮廓；有未提交改动的格子仍保留橙色底和角标。</p>
+
 <div class="callout">
   <span class="tag">网格只读</span>
   <p>
@@ -288,6 +290,7 @@
   <rect class="s-sel" x="58" y="80" width="552" height="30"/>
   <rect class="s-edit" x="320" y="80" width="110" height="30" opacity="0.8"/>
   <path class="lnO sw2" d="M324 82 l9 0 l-9 9 z"/>
+  <rect class="lnA" x="321" y="81" width="108" height="28" rx="2"/>
   <rect class="s-orange" x="48" y="82" width="8" height="8" rx="4"/>
 
   <text class="fnt s c" x="46" y="95">1</text>
@@ -426,7 +429,7 @@
 <tr data-hot="7"><td class="num">7</td><td class="wide">加载完整内容…</td>
   <td>这一行的大字段合计超过 8 MB 时不自动取，点它才去服务器取完整值。</td></tr>
 <tr data-hot="8"><td class="num">8</td><td class="wide">焦点行</td>
-  <td>字段栏始终跟随网格的焦点行：点哪个单元格，字段栏就显示它所在的那一行。</td></tr>
+  <td>字段栏始终跟随网格的焦点行：点哪个单元格，字段栏就显示它所在的那一行。淡底标出选中的行，轮廓标出当前单元格，两者不会覆盖橙色的改动标记。</td></tr>
 <tr data-hot="9"><td class="num">9</td><td class="wide">拖拽边界</td>
   <td>字段栏宽度可拖拽（260–560pt，默认 300pt），全局记住。有选中行时字段栏自动出现，未选中时收起；用工具栏最右的 <code>▤</code> 按钮或菜单「视图 → 显示 / 隐藏右侧字段栏」整体开关。</td></tr>
 </tbody>
