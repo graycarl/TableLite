@@ -316,10 +316,12 @@ struct InspectorFieldRow: View {
         .background(rowBackground)
         .overlay(alignment: .topLeading) {
             if isEdited {
-                Image(systemName: "arrowtriangle.up.left.fill")
-                    .font(.system(size: 7))
+                Image(nsImage: AppImage.editCorner)
+                    .renderingMode(.template)
                     .foregroundStyle(.orange)
-                    .offset(x: 1, y: 1)
+                    .offset(x: 2, y: 2)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
             }
         }
         .onAppear(perform: syncDraft)

@@ -90,45 +90,25 @@ private struct TabItemView: View {
     var onRename: () -> Void
 
     @State private var isHovering = false
+    @FocusState private var isTitleFocused: Bool
+    @FocusState private var isCloseFocused: Bool
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: iconName)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(isActive ? Color.secondary : Color.secondary.opacity(0.8))
-            Text(tab.title)
-                .font(AppFont.body)
-                .lineLimit(1)
-                .foregroundStyle(isActive ? .primary : .secondary)
-
-            if tab.hasPendingChanges {
-                Circle()
-                    .fill(.orange)
-                    .frame(width: 6, height: 6)
-                    .help("有未提交的修改")
-            }
-
-            if isHovering || isActive {
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("关闭标签")
-                .accessibilityIdentifier("tabs.close")
-            }
+        HStack(spacing: 0) {
+            titleButton
+            closeSlot
         }
-        .padding(.horizontal, AppSpacing.m)
-        .padding(.vertical, 4)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tabs.item")
-        .background(
-            RoundedRectangle(cornerRadius: AppRadius.m)
-                .fill(backgroundColor)
-        )
+        .background(RoundedRectangle(cornerRadius: AppRadius.m).fill(backgroundColor))
+        .overlay {
+            if isTitleFocused {
+                RoundedRectangle(cornerRadius: AppRadius.m)
+                    .strokeBorder(Color.accentColor, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+        }
         .contentShape(Rectangle())
-        .onTapGesture(perform: onSelect)
         .onHover { isHovering = $0 }
         .animation(.easeOut(duration: 0.1), value: isHovering)
         .contextMenu {
@@ -137,6 +117,65 @@ private struct TabItemView: View {
             }
             Button("关闭标签", action: onClose)
         }
+    }
+
+    private var titleButton: some View {
+        Button(action: onSelect) {
+            HStack(spacing: AppSpacing.xs) {
+                Image(systemName: iconName)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text(tab.title)
+                    .font(AppFont.body.weight(.medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .foregroundStyle(isActive ? .primary : .secondary)
+                Color.clear.frame(width: 6, height: 6)
+                    .overlay {
+                        if tab.hasPendingChanges {
+                            Circle().fill(.orange)
+                                .help("有未提交的修改")
+                        }
+                    }
+                    .accessibilityHidden(true)
+            }
+            .padding(.leading, AppSpacing.m)
+            .padding(.trailing, AppSpacing.xxs)
+            .frame(height: 24)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focused($isTitleFocused)
+        .focusEffectDisabled()
+        .accessibilityLabel(tab.title)
+        .accessibilityValue(tab.hasPendingChanges ? "有未提交的修改" : "")
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+    }
+
+    private var closeSlot: some View {
+        // 槽位不随显隐变宽；隐藏时仍可点击该区域切换标签。
+        ZStack {
+            if isActive || isHovering || isTitleFocused || isCloseFocused {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focused($isCloseFocused)
+                .help("关闭标签")
+                .accessibilityLabel("关闭标签")
+                .accessibilityIdentifier("tabs.close")
+            } else {
+                Rectangle().fill(.clear)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onSelect)
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(width: 20, height: 24)
     }
 
     private var iconName: String {

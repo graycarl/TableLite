@@ -79,7 +79,23 @@ final class WorkspaceModelTests: XCTestCase {
         XCTAssertEqual(groups[1].title, "视图 (0)")
     }
 
-    // MARK: - 标签切换
+    // MARK: - 当前对象与标签切换
+
+    func testCurrentObjectFollowsDataStructureAndDefinitionTabs() {
+        let table = TableInfo(database: "db", name: "users", kind: .table)
+        let view = TableInfo(database: "db", name: "v_users", kind: .view)
+
+        XCTAssertTrue(ObjectTreeModel.isCurrent(table, for: .tableData(database: "db", table: "users")))
+        XCTAssertTrue(ObjectTreeModel.isCurrent(table, for: .tableStructure(database: "db", table: "users")))
+        XCTAssertTrue(ObjectTreeModel.isCurrent(view, for: .objectDefinition(database: "db", object: "v_users")))
+        XCTAssertTrue(ObjectTreeModel.isCurrent(view, for: .tableStructure(database: "db", table: "v_users")))
+        XCTAssertFalse(ObjectTreeModel.isCurrent(table, for: .tableData(database: "archive", table: "users")))
+        XCTAssertFalse(ObjectTreeModel.isCurrent(table, for: .tableData(database: "db", table: "orders")))
+        XCTAssertFalse(ObjectTreeModel.isCurrent(table, for: .query(draftID: UUID())))
+        XCTAssertFalse(ObjectTreeModel.isCurrent(table, for: .history))
+        XCTAssertFalse(ObjectTreeModel.isCurrent(table, for: .consoleLog))
+        XCTAssertFalse(ObjectTreeModel.isCurrent(table, for: nil))
+    }
 
     func testNextAndPreviousWrapAround() {
         XCTAssertEqual(TabNavigator.nextIndex(current: 0, count: 3), 1)

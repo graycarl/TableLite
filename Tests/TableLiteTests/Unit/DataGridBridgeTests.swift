@@ -137,6 +137,61 @@ final class DataGridBridgeTests: XCTestCase {
         XCTAssertTrue(nameCell is GridCellView)
     }
 
+    func testFocusOutlineMovesAndClearsOnWholeRowSelection() async throws {
+        let (coordinator, tableView) = try await makeCoordinator()
+        let viewModel = coordinator.viewModel
+        // 让 AppKit 在无窗口的桥接测试里也实际物化这两列，验证焦点变化更新原单元格。
+        tableView.frame.size = NSSize(width: 500, height: 200)
+        let id = viewModel.rows[0].id
+        viewModel.updateSelection(rowIDs: [id], focusedRowID: id, focusedColumn: "id")
+        coordinator.sync()
+        let before = try XCTUnwrap(tableView.view(atColumn: 1, row: 0, makeIfNecessary: true) as? GridCellView)
+        let after = try XCTUnwrap(tableView.view(atColumn: 2, row: 0, makeIfNecessary: true) as? GridCellView)
+        XCTAssertGreaterThan(before.layer?.borderWidth ?? 0, 0)
+        XCTAssertEqual(after.layer?.borderWidth, 0)
+
+        coordinator.moveFocusColumn(delta: 1)
+        XCTAssertEqual(before.layer?.borderWidth, 0)
+        XCTAssertGreaterThan(after.layer?.borderWidth ?? 0, 0)
+
+        tableView.reloadData()
+        let rebuilt = try XCTUnwrap(tableView.view(atColumn: 2, row: 0, makeIfNecessary: true) as? GridCellView)
+        XCTAssertGreaterThan(rebuilt.layer?.borderWidth ?? 0, 0)
+
+        viewModel.updateSelection(rowIDs: [id], focusedRowID: id, focusedColumn: nil)
+        coordinator.sync()
+        XCTAssertEqual(tableView.selectedRow, 0)
+        XCTAssertEqual(rebuilt.layer?.borderWidth, 0)
+        XCTAssertEqual(viewModel.makeDefaultCopy().text, "1\t张三")
+        coordinator.moveFocusColumn(delta: 1)
+        XCTAssertEqual(viewModel.focusedColumn, "id")
+    }
+
+    func testFocusOutlineDoesNotReplaceEditBackground() {
+        let cell = GridCellView()
+        cell.configure(
+            display: CellDisplay(text: "Edited"),
+            font: .systemFont(ofSize: 13),
+            isSelected: true,
+            changeKind: .update,
+            isEdited: true
+        )
+        let editedBackground = cell.layer?.backgroundColor
+        XCTAssertNotNil(editedBackground)
+
+        cell.setFocusOutline(true)
+        XCTAssertGreaterThan(cell.layer?.borderWidth ?? 0, 0)
+        XCTAssertEqual(cell.layer?.backgroundColor, editedBackground)
+        XCTAssertTrue(cell.isEditMarkerVisible)
+        cell.setFocusOutline(false)
+        XCTAssertEqual(cell.layer?.borderWidth, 0)
+        XCTAssertEqual(cell.layer?.backgroundColor, editedBackground)
+        XCTAssertTrue(cell.isEditMarkerVisible)
+
+        cell.configure(display: CellDisplay(text: "Clean"), font: .systemFont(ofSize: 13), isSelected: false)
+        XCTAssertFalse(cell.isEditMarkerVisible)
+    }
+
     func testColumnMenuReflectsVisibility() async throws {
         let (coordinator, _) = try await makeCoordinator()
         // 行号列（index 0）不提供筛选项。
