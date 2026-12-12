@@ -15,11 +15,11 @@ struct WorkspaceToolbar: ToolbarContent {
     var onOpenHistory: () -> Void
     var onOpenConsoleLog: () -> Void
     var onToggleInspector: () -> Void
-    var onShowConnections: () -> Void
+    var onConnectionForm: (ConnectionsView.InitialForm) -> Void
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
-            ConnectionSwitcher(session: session, onShowConnections: onShowConnections)
+            ConnectionSwitcher(session: session, onConnectionForm: onConnectionForm)
         }
 
         ToolbarItem(placement: .primaryAction) {
@@ -97,7 +97,7 @@ private struct ToolbarDivider: View {
 struct ConnectionSwitcher: View {
 
     let session: ConnectionSession
-    var onShowConnections: () -> Void
+    var onConnectionForm: (ConnectionsView.InitialForm) -> Void
 
     @Environment(AppEnvironment.self) private var environment
     @Environment(PendingChangesCoordinator.self) private var pendingChanges
@@ -145,13 +145,12 @@ struct ConnectionSwitcher: View {
     }
 
     private var connectionMenu: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: AppSpacing.xxs) {
             Text("切换连接")
-                .font(AppFont.caption)
+                .font(AppFont.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .padding(.top, 6)
-                .padding(.bottom, 3)
+                .padding(.horizontal, AppSpacing.s)
+                .padding(.vertical, AppSpacing.xxs)
 
             ForEach(environment.sessionManager.sessions) { candidate in
                 Button {
@@ -181,23 +180,41 @@ struct ConnectionSwitcher: View {
                         }
                     }
                     .font(AppFont.body)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
+                    .padding(.horizontal, AppSpacing.s)
+                    .frame(height: 28)
+                    .background(
+                        Color.primary.opacity(candidate.id == session.id ? 0.08 : 0),
+                        in: RoundedRectangle(cornerRadius: AppRadius.m)
+                    )
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(candidate.id == session.id ? .isSelected : [])
             }
 
-            Divider().padding(.vertical, 3)
+            Divider().padding(.vertical, AppSpacing.xxs)
 
-            Button("新建连接…") { dismissAnd { onShowConnections() } }
-            Button("编辑当前连接…") { dismissAnd { onShowConnections() } }
-            Button("重新连接") { isPresented = false; reconnect() }
-            Button("断开连接") { isPresented = false; disconnect() }
+            menuAction("新建连接…", id: "toolbar.connection.new") {
+                dismissAnd { onConnectionForm(.create) }
+            }
+            menuAction("编辑当前连接…", id: "toolbar.connection.edit") {
+                dismissAnd { onConnectionForm(.edit(session.connection)) }
+            }
+            menuAction("重新连接", id: "toolbar.connection.reconnect") { isPresented = false; reconnect() }
+            menuAction("断开连接", id: "toolbar.connection.disconnect") { isPresented = false; disconnect() }
         }
         .font(AppFont.body)
-        .buttonStyle(.plain)
-        .padding(6)
+        .padding(AppSpacing.s)
+    }
+
+    private func menuAction(_ title: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.subtle)
+        .accessibilityIdentifier(id)
     }
 
     /// 工具栏连接切换器的悬停详情：连接信息 + 只读标记 + SSH 隧道本地端口

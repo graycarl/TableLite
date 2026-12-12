@@ -35,7 +35,9 @@ final class ConnectionListViewModel {
     private(set) var connections: [Connection] = []
     private(set) var notices: [String] = []
     private(set) var isLoading = false
-    var searchText: String = ""
+    var searchText = "" {
+        didSet { clearInvisibleSelection() }
+    }
     var errorMessage: String?
     var selectedConnectionID: UUID?
 
@@ -98,6 +100,16 @@ final class ConnectionListViewModel {
         }
     }
 
+    /// 搜索后，回车和 ⌘E 不能作用在看不见的连接上。
+    var selectedConnection: Connection? {
+        guard let selectedConnectionID else { return nil }
+        return filteredConnections.first { $0.id == selectedConnectionID }
+    }
+
+    private func clearInvisibleSelection() {
+        if selectedConnection == nil { selectedConnectionID = nil }
+    }
+
     /// 是否存在需要重连的会话（断开 / 回收后，显示「恢复全部」）。
     var hasReconnectableSessions: Bool {
         manager.sessions.contains { !$0.state.isConnected }
@@ -126,6 +138,7 @@ final class ConnectionListViewModel {
         do {
             let result = try await environment.connections.load()
             connections = result.connections
+            clearInvisibleSelection()
             notices = result.notices
         } catch {
             errorMessage = Self.describe(error, fallback: "读取连接列表失败。")
@@ -199,7 +212,7 @@ final class ConnectionListViewModel {
         isFormPresented = false
         resetTestState()
         await load()
-        selectedConnectionID = connection.id
+        selectIfVisible(connection.id)
         return FormSaveOutcome(
             connection: connection,
             sessionPassword: sessionPassword(for: update),
@@ -230,17 +243,20 @@ final class ConnectionListViewModel {
         }
         copyCredentials(from: connection.id, to: copy.id)
         await load()
-        selectedConnectionID = copy.id
+        selectIfVisible(copy.id)
     }
 
-    /// 用户点「删除」：先看有没有未提交改动，有则先弹三选一。
+    private func selectIfVisible(_ id: UUID) {
+        selectedConnectionID = filteredConnections.contains { $0.id == id } ? id : nil
+    }
+
+    /// 有未提交改动时使用专门的确认；其他连接也必须确认后才删除。
     func requestDelete(_ connection: Connection) {
-        pendingDeletion = nil
         if let session = manager.session(id: connection.id),
            !PendingChangesCoordinator.pendingModels(in: session).isEmpty {
             pendingChangesDeletion = connection
         } else {
-            Task { await delete(connection) }
+            pendingDeletion = connection
         }
     }
 

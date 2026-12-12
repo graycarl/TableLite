@@ -17,6 +17,7 @@ private struct ImportRequest: Identifiable {
 struct WorkspaceView: View {
 
     let session: ConnectionSession
+    var onConnectionForm: (ConnectionsView.InitialForm) -> Void
 
     @Environment(AppEnvironment.self) private var environment
 
@@ -24,7 +25,6 @@ struct WorkspaceView: View {
     @State private var didLoadSidebarState = false
     @State private var showOpenTable = false
     @State private var showDatabasePicker = false
-    @State private var showConnectionList = false
     @State private var searchFocusRequest = 0
     @State private var pendingChanges = PendingChangesCoordinator()
     @State private var exportCenter = ExportRequestCenter()
@@ -83,7 +83,7 @@ struct WorkspaceView: View {
                 onOpenHistory: { session.openHistoryTab() },
                 onOpenConsoleLog: { session.openConsoleLogTab() },
                 onToggleInspector: { environment.preferences.showInspector.toggle() },
-                onShowConnections: { showConnectionList = true }
+                onConnectionForm: onConnectionForm
             )
         }
         .overlay(alignment: .top) {
@@ -126,9 +126,6 @@ struct WorkspaceView: View {
                 DatabasePickerList(session: session) { showDatabasePicker = false }
             }
             .frame(width: 320, height: 420)
-        }
-        .sheet(isPresented: $showConnectionList) {
-            ConnectionsView(presentsAsSheet: true)
         }
         .sheet(item: $exportCenter.request) { request in
             ExportPanelView(

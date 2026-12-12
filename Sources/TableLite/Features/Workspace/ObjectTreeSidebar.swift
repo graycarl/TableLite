@@ -29,9 +29,12 @@ struct ObjectTreeSidebar: View {
         VStack(alignment: .leading, spacing: 0) {
             DatabaseSwitcher(session: session)
 
-            searchField
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+            AppSearchField(
+                prompt: "搜索表、视图…", identifier: "sidebar.search",
+                text: $searchText, isFocused: $searchFocused
+            )
+            .padding(.horizontal, AppSpacing.m)
+            .padding(.vertical, AppSpacing.s)
 
             truncatedHint
             objectTree
@@ -49,32 +52,6 @@ struct ObjectTreeSidebar: View {
                 // `session.execute` 执行 DDL 后已自动刷新对象树，这里无需重复。
             }
         }
-    }
-
-    // MARK: 搜索框
-
-    private var searchField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-            TextField("搜索表、视图…", text: $searchText)
-                .textFieldStyle(.plain)
-                .focused($searchFocused)
-                .accessibilityIdentifier("sidebar.search")
-            if !searchText.isEmpty {
-                Button {
-                    searchText = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(AppColor.content)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 
     // MARK: 提示条
@@ -137,19 +114,18 @@ struct ObjectTreeSidebar: View {
         Button {
             toggleGroup(group.group)
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: AppSpacing.xxs) {
                 Image(systemName: isExpanded(group.group) ? "chevron.down" : "chevron.right")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(.caption2.weight(.semibold))
                     .frame(width: 12)
                 Text(group.title)
-                    .font(AppFont.secondary.weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.secondary.weight(.semibold))
                 Spacer()
             }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, AppSpacing.m)
+            .padding(.vertical, AppSpacing.xxs)
             .contentShape(Rectangle())
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
         }
         .buttonStyle(.plain)
     }
