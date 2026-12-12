@@ -123,6 +123,7 @@ public final class SessionManager {
         guard let session = session(id: id) else {
             throw SessionManagerError.sessionNotFound(id)
         }
+        session.sshSecretRequester = sshSecretRequester
         if let stored = try? services.credentials.password(for: id, kind: .mysqlPassword) {
             session.updatePassword(stored)
         }

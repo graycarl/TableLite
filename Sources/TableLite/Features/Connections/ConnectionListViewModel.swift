@@ -35,6 +35,7 @@ final class ConnectionListViewModel {
     private(set) var connections: [Connection] = []
     private(set) var notices: [String] = []
     private(set) var isLoading = false
+    private(set) var isOpeningConnection = false
     var searchText = "" {
         didSet { clearInvisibleSelection() }
     }
@@ -46,6 +47,7 @@ final class ConnectionListViewModel {
     /// 新建 / 编辑表单。
     var isFormPresented = false
     var formState = ConnectionFormState()
+    private(set) var formSaveError: String?
 
     /// 删除确认（`specs/01-connections.md` §1「删除连接」）。
     var pendingDeletion: Connection?
@@ -71,11 +73,13 @@ final class ConnectionListViewModel {
     // MARK: - 依赖
 
     private let environment: AppEnvironment
+    private let onConnectionOpened: @MainActor () -> Void
     @ObservationIgnored private var testTask: Task<Void, Never>?
     @ObservationIgnored private var sshSecretContinuation: CheckedContinuation<String?, Never>?
 
-    init(environment: AppEnvironment) {
+    init(environment: AppEnvironment, onConnectionOpened: @escaping @MainActor () -> Void = {}) {
         self.environment = environment
+        self.onConnectionOpened = onConnectionOpened
         // SSH 密码 / 私钥口令的弹窗挂载点（`specs/10-ssh-tunnel.md` §3.2 / §3.3）。
         environment.sessionManager.sshSecretRequester = { [weak self] request in
             guard let self else { return nil }
@@ -158,6 +162,8 @@ final class ConnectionListViewModel {
     // MARK: - 表单
 
     func beginCreate() {
+        guard !isOpeningConnection else { return }
+        formSaveError = nil
         resetTestState()
         formState = ConnectionFormState(
             queryTimeout: environment.preferences.defaultQueryTimeout,
@@ -168,6 +174,8 @@ final class ConnectionListViewModel {
     }
 
     func beginEdit(_ connection: Connection) async {
+        guard !isOpeningConnection else { return }
+        formSaveError = nil
         resetTestState()
         var state = ConnectionFormState(connection: connection)
         let stored = (try? environment.credentials.password(for: connection.id, kind: .mysqlPassword)) ?? nil
@@ -196,12 +204,20 @@ final class ConnectionListViewModel {
         let connection = formState.makeConnection(now: environment.clock.now)
 
         // 界面已用同一套校验禁用保存；这里再挡一次，避免竞态写入非法数据。
-        guard connection.validationIssues().isEmpty else { return nil }
+        guard formState.issues(fileExists: { FileManager.default.fileExists(atPath: $0) }).isEmpty else { return nil }
+        if let session = manager.session(id: connection.id),
+           (session.connection.mysql != connection.mysql || session.connection.ssh != connection.ssh),
+           !PendingChangesCoordinator.pendingModels(in: session).isEmpty {
+            isTestPresented = false
+            formSaveError = "该连接有未提交的修改。请先提交或放弃这些修改，再更改连接参数。"
+            return nil
+        }
 
         do {
             try await environment.connections.upsert(connection)
         } catch {
-            errorMessage = Self.describe(error, fallback: "保存连接失败。")
+            isTestPresented = false
+            formSaveError = Self.describe(error, fallback: "保存连接失败。")
             return nil
         }
 
@@ -220,6 +236,12 @@ final class ConnectionListViewModel {
         )
     }
 
+    /// 当前会话要应用刚保存的配置，其他连接只保存，不切换工作区。
+    func saveAndApplyCurrentForm() async {
+        guard let outcome = await saveCurrentForm(), manager.activeSessionID == outcome.connection.id else { return }
+        await performConnect(outcome.connection, password: outcome.sessionPassword, sshPassword: outcome.sessionSSHPassword)
+    }
+
     /// 「测试连接」面板上的「保存并连接」。
     func saveAndConnectCurrentForm() async {
         guard let outcome = await saveCurrentForm() else { return }
@@ -234,6 +256,7 @@ final class ConnectionListViewModel {
 
     /// 复制为新连接（`specs/01-connections.md` §1 右键菜单）。连同已保存的凭据一起复制。
     func duplicate(_ connection: Connection) async {
+        guard !isOpeningConnection else { return }
         let copy = connection.duplicated(now: environment.clock.now)
         do {
             try await environment.connections.upsert(copy)
@@ -252,6 +275,7 @@ final class ConnectionListViewModel {
 
     /// 有未提交改动时使用专门的确认；其他连接也必须确认后才删除。
     func requestDelete(_ connection: Connection) {
+        guard !isOpeningConnection else { return }
         if let session = manager.session(id: connection.id),
            !PendingChangesCoordinator.pendingModels(in: session).isEmpty {
             pendingChangesDeletion = connection
@@ -304,6 +328,7 @@ final class ConnectionListViewModel {
     ///
     /// `password` 为 nil 时从凭据文件取；取不到则弹出密码输入框（不直接连）。
     func connect(_ connection: Connection, password: String? = nil, sshPassword: String? = nil) async {
+        guard !isOpeningConnection else { return }
         var resolved = password
         if resolved == nil {
             resolved = (try? environment.credentials.password(for: connection.id, kind: .mysqlPassword)) ?? nil
@@ -330,16 +355,26 @@ final class ConnectionListViewModel {
     }
 
     func reconnect(_ connection: Connection) async {
-        do {
-            try await manager.reconnect(id: connection.id)
-        } catch {
-            presentConnectFailure(error, connection: connection)
+        await runConnectionAction {
+            do {
+                try await manager.reconnect(id: connection.id)
+                if manager.activeSessionID == connection.id { onConnectionOpened() }
+            } catch {
+                presentConnectFailure(error, connection: connection)
+            }
         }
     }
 
     /// 「恢复全部」：把所有未连接的会话逐个重连；失败不打断后续。
     func reconnectAll() async {
-        await manager.reconnectAll()
+        await runConnectionAction { await manager.reconnectAll() }
+    }
+
+    private func runConnectionAction(_ action: () async -> Void) async {
+        guard !isOpeningConnection else { return }
+        isOpeningConnection = true
+        defer { isOpeningConnection = false }
+        await action()
     }
 
     /// SSH 密码 / 私钥口令弹窗：由 `SessionManager` 转发的会话请求驱动。
@@ -373,11 +408,14 @@ final class ConnectionListViewModel {
     }
 
     private func performConnect(_ connection: Connection, password: String?, sshPassword: String? = nil) async {
-        let sshSecrets = sshPassword.map { SSHSecrets(password: $0) }
-        do {
-            try await manager.connect(connection, password: password, sshSecrets: sshSecrets)
-        } catch {
-            presentConnectFailure(error, connection: connection)
+        await runConnectionAction {
+            let sshSecrets = sshPassword.map { SSHSecrets(password: $0) }
+            do {
+                try await manager.connect(connection, password: password, sshSecrets: sshSecrets)
+                onConnectionOpened()
+            } catch {
+                presentConnectFailure(error, connection: connection)
+            }
         }
     }
 
@@ -434,6 +472,7 @@ final class ConnectionListViewModel {
 
     /// 表单改动后，旧的测试结果不再代表当前配置；正在跑的测试也一并取消。
     func invalidateTestResult() {
+        formSaveError = nil
         if isTesting {
             testTask?.cancel()
             testTask = nil

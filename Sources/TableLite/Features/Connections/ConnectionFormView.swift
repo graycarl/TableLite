@@ -7,7 +7,7 @@ struct ConnectionFormView: View {
 
     @Binding var form: ConnectionFormState
     @Bindable var viewModel: ConnectionListViewModel
-    let availableSize: CGSize
+    let availableWidth: CGFloat
 
     @State private var isPrivateKeyPickerPresented = false
     @State private var editedFields: Set<Field> = []
@@ -33,11 +33,19 @@ struct ConnectionFormView: View {
             sectionRule
             fields(errors: visibleErrors)
             sectionRule
+            if let error = viewModel.formSaveError {
+                Label(error, systemImage: "exclamationmark.circle")
+                    .font(AppFont.caption)
+                    .foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, AppSpacing.xxl)
+                    .padding(.vertical, AppSpacing.s)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             footer(canSave: issues.isEmpty)
         }
         .font(AppFont.body)
-        .frame(width: min(660, availableSize.width))
-        .frame(maxHeight: availableSize.height - AppSpacing.xl)
+        .frame(width: min(660, availableWidth))
         .background(AppColor.content)
         .presentationSizing(.fitted)
         .onChange(of: form) { _, _ in viewModel.invalidateTestResult() }
@@ -458,7 +466,7 @@ struct ConnectionFormView: View {
                 .accessibilityIdentifier("sheet.connection.cancel")
                 .keyboardShortcut(.cancelAction)
             Button("保存") {
-                Task { await viewModel.saveCurrentForm() }
+                Task { await viewModel.saveAndApplyCurrentForm() }
             }
             .buttonStyle(.borderedProminent)
             .accessibilityIdentifier("sheet.connection.save")

@@ -23,6 +23,7 @@ struct ConnectionsView: View {
     }
 
     var initialForm: InitialForm? = nil
+    var onConnectionOpened: @MainActor () -> Void = {}
 
     var body: some View {
         Group {
@@ -37,7 +38,7 @@ struct ConnectionsView: View {
         .navigationTitle("连接")
         .task {
             guard viewModel == nil else { return }
-            let model = ConnectionListViewModel(environment: environment)
+            let model = ConnectionListViewModel(environment: environment, onConnectionOpened: onConnectionOpened)
             viewModel = model
             await model.load()
             switch initialForm {
@@ -60,7 +61,7 @@ private struct ConnectionListContent: View {
     var presentsAsSheet: Bool
     @Environment(\.dismiss) private var dismiss
     @FocusState private var searchFocused: Bool
-    @State private var availableSize = CGSize(width: 560, height: 420)
+    @State private var availableWidth: CGFloat = 560
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -90,9 +91,10 @@ private struct ConnectionListContent: View {
             .opacity(0)
             .accessibilityHidden(true)
         }
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { availableSize = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }
+        .interactiveDismissDisabled(viewModel.isOpeningConnection)
         .sheet(isPresented: $viewModel.isFormPresented) {
-            ConnectionFormView(form: $viewModel.formState, viewModel: viewModel, availableSize: availableSize)
+            ConnectionFormView(form: $viewModel.formState, viewModel: viewModel, availableWidth: availableWidth)
         }
         .sheet(item: $viewModel.failurePresentation) { presentation in
             ConnectionFailureDetailView(
@@ -178,6 +180,7 @@ private struct ConnectionListContent: View {
             .help("关闭")
             .accessibilityLabel("关闭")
             .accessibilityIdentifier("connections.sheet.close")
+            .disabled(viewModel.isOpeningConnection)
         }
         .padding(.horizontal, AppSpacing.xxl)
         .padding(.vertical, AppSpacing.m)
@@ -331,6 +334,7 @@ private struct ConnectionListContent: View {
             if viewModel.hasReconnectableSessions {
                 Button("恢复全部") { Task { await viewModel.reconnectAll() } }
                     .buttonStyle(.subtle)
+                    .disabled(viewModel.isOpeningConnection)
             }
 
             Button("连接") {
@@ -339,7 +343,7 @@ private struct ConnectionListContent: View {
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
             .accessibilityIdentifier("connections.connect")
-            .disabled(selectedConnection.map(isConnecting) ?? true)
+            .disabled(viewModel.isOpeningConnection || (selectedConnection.map(isConnecting) ?? true))
         }
         .padding(.horizontal, AppSpacing.xxl)
         .padding(.vertical, AppSpacing.l)
