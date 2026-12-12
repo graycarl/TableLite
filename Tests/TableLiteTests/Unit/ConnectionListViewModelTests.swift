@@ -139,7 +139,7 @@ final class ConnectionListViewModelTests: XCTestCase {
         )
         tab.content = table
         table.pendingStore.apply(.beginInsertion(id: UUID()))
-        tab.hasPendingChanges = true
+        table.syncPendingFlag()
 
         let viewModel = makeViewModel()
         await viewModel.beginEdit(connection)
@@ -159,6 +159,9 @@ final class ConnectionListViewModelTests: XCTestCase {
         XCTAssertFalse(viewModel.isFormPresented)
         XCTAssertTrue(session.isReadOnly)
         XCTAssertTrue(table.hasPendingChanges)
+
+        session.closeTab(tab)
+        XCTAssertNil(tab.content)
     }
 
     func testEditCurrentConnectionUsesUpdatedPort() async throws {

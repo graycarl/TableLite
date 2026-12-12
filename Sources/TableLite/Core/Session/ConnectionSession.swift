@@ -692,6 +692,7 @@ public final class ConnectionSession: Identifiable {
     public func closeTab(_ tab: Tab) {
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         tabs.remove(at: index)
+        tab.releaseContent()
         if let draftID = tab.kind.draftID, tab.filePath == nil {
             let drafts = services.drafts
             Task { try? await drafts.delete(id: draftID) }

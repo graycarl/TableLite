@@ -156,6 +156,7 @@ public final class SessionManager {
         }
         let draftIDs = session.tabs.compactMap(\.kind.draftID)
         await session.close()
+        session.tabs.forEach { $0.releaseContent() }
         sessions.removeAll { $0.id == id }
         if activeSessionID == id {
             activeSessionID = sessions.first?.id
@@ -346,6 +347,7 @@ public final class SessionManager {
         await persistSessionState()
         for session in sessions {
             await session.close()
+            session.tabs.forEach { $0.releaseContent() }
         }
         await services.consoleLog.flush()
     }

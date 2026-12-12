@@ -34,11 +34,11 @@ struct TableDataTabView: View {
         }
         .onAppear(perform: startIfNeeded)
         .onDisappear {
-            viewModel?.cancelInFlight()
-            // 解开 Tab ↔ ViewModel 的强引用环，标签关闭后能释放。
-            if let model = viewModel, tab.content === model {
-                tab.content = nil
-            }
+            guard let model = viewModel else { return }
+            // 切走的是工作区视图，不是标签。只要还有暂存，就保留原模型供切回或确认提交。
+            if tab.content === model, model.hasPendingChanges { return }
+            model.cancelInFlight()
+            if tab.content === model { tab.releaseContent() }
         }
     }
 
@@ -276,6 +276,10 @@ struct TableDataTabView: View {
 
     private func startIfNeeded() {
         guard viewModel == nil else { return }
+        if let retained = tab.content as? TableDataViewModel {
+            viewModel = retained
+            return
+        }
         let model = TableDataViewModel(
             session: session,
             tab: tab,
