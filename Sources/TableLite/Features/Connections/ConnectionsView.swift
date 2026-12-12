@@ -23,6 +23,7 @@ struct ConnectionsView: View {
     }
 
     var initialForm: InitialForm? = nil
+    var onConnectionActivityChanged: @MainActor (Bool) -> Void = { _ in }
     var onConnectionOpened: @MainActor () -> Void = {}
 
     var body: some View {
@@ -38,7 +39,11 @@ struct ConnectionsView: View {
         .navigationTitle("连接")
         .task {
             guard viewModel == nil else { return }
-            let model = ConnectionListViewModel(environment: environment, onConnectionOpened: onConnectionOpened)
+            let model = ConnectionListViewModel(
+                environment: environment,
+                onConnectionActivityChanged: onConnectionActivityChanged,
+                onConnectionOpened: onConnectionOpened
+            )
             viewModel = model
             await model.load()
             switch initialForm {

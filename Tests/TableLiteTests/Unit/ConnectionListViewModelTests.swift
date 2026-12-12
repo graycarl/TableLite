@@ -139,6 +139,7 @@ final class ConnectionListViewModelTests: XCTestCase {
         )
         tab.content = table
         table.pendingStore.apply(.beginInsertion(id: UUID()))
+        tab.hasPendingChanges = true
 
         let viewModel = makeViewModel()
         await viewModel.beginEdit(connection)
@@ -256,7 +257,7 @@ final class ConnectionListViewModelTests: XCTestCase {
         try await harness.connections.upsert(connection)
         try harness.environment.credentials.setPassword("secret", for: connection.id, kind: .mysqlPassword)
         var didOpen = false
-        let viewModel = ConnectionListViewModel(environment: harness.environment) { didOpen = true }
+        let viewModel = ConnectionListViewModel(environment: harness.environment, onConnectionOpened: { didOpen = true })
         await viewModel.load()
 
         await viewModel.connect(connection)
@@ -268,6 +269,26 @@ final class ConnectionListViewModelTests: XCTestCase {
         XCTAssertTrue(harness.manager.sessions[0].state.isConnected)
         let parameters = await harness.mysql.currentParameters
         XCTAssertEqual(parameters?.password, "secret")
+    }
+
+    func testBatchRecoveryKeepsConnectionActivityAcrossAllSessions() async throws {
+        let first = StoreTestSupport.connection(name: "A")
+        let second = StoreTestSupport.connection(name: "B")
+        let sessionA = try await harness.manager.connect(first, password: nil)
+        let sessionB = try await harness.manager.connect(second, password: nil)
+        await harness.manager.disconnect(id: first.id)
+        await harness.manager.disconnect(id: second.id)
+
+        var activity = [Bool]()
+        let viewModel = ConnectionListViewModel(environment: harness.environment, onConnectionActivityChanged: { busy in
+            activity.append(busy)
+            XCTAssertEqual(sessionA.state.isConnected, !busy)
+            XCTAssertEqual(sessionB.state.isConnected, !busy)
+        })
+
+        await viewModel.reconnectAll()
+
+        XCTAssertEqual(activity, [true, false])
     }
 
     func testConnectWithoutStoredPasswordPrompts() async throws {
@@ -305,7 +326,7 @@ final class ConnectionListViewModelTests: XCTestCase {
             kind: .authentication, code: 1045, sqlState: "28000", message: "Access denied"
         ))
         var didOpen = false
-        let viewModel = ConnectionListViewModel(environment: harness.environment) { didOpen = true }
+        let viewModel = ConnectionListViewModel(environment: harness.environment, onConnectionOpened: { didOpen = true })
         await viewModel.load()
 
         await viewModel.connect(connection)

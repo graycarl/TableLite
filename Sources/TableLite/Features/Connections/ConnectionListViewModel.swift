@@ -74,12 +74,18 @@ final class ConnectionListViewModel {
 
     private let environment: AppEnvironment
     private let onConnectionOpened: @MainActor () -> Void
+    private let onConnectionActivityChanged: @MainActor (Bool) -> Void
     @ObservationIgnored private var testTask: Task<Void, Never>?
     @ObservationIgnored private var sshSecretContinuation: CheckedContinuation<String?, Never>?
 
-    init(environment: AppEnvironment, onConnectionOpened: @escaping @MainActor () -> Void = {}) {
+    init(
+        environment: AppEnvironment,
+        onConnectionActivityChanged: @escaping @MainActor (Bool) -> Void = { _ in },
+        onConnectionOpened: @escaping @MainActor () -> Void = {}
+    ) {
         self.environment = environment
         self.onConnectionOpened = onConnectionOpened
+        self.onConnectionActivityChanged = onConnectionActivityChanged
         // SSH 密码 / 私钥口令的弹窗挂载点（`specs/10-ssh-tunnel.md` §3.2 / §3.3）。
         environment.sessionManager.sshSecretRequester = { [weak self] request in
             guard let self else { return nil }
@@ -206,10 +212,9 @@ final class ConnectionListViewModel {
         // 界面已用同一套校验禁用保存；这里再挡一次，避免竞态写入非法数据。
         guard formState.issues(fileExists: { FileManager.default.fileExists(atPath: $0) }).isEmpty else { return nil }
         if let session = manager.session(id: connection.id),
-           (session.connection.mysql != connection.mysql || session.connection.ssh != connection.ssh),
-           !PendingChangesCoordinator.pendingModels(in: session).isEmpty {
+           session.requiresReconnect(for: connection), session.tabs.contains(where: \.hasPendingChanges) {
             isTestPresented = false
-            formSaveError = "该连接有未提交的修改。请先提交或放弃这些修改，再更改连接参数。"
+            formSaveError = SessionManagerError.pendingChangesPreventConfigurationUpdate.errorDescription
             return nil
         }
 
@@ -373,7 +378,11 @@ final class ConnectionListViewModel {
     private func runConnectionAction(_ action: () async -> Void) async {
         guard !isOpeningConnection else { return }
         isOpeningConnection = true
-        defer { isOpeningConnection = false }
+        onConnectionActivityChanged(true)
+        defer {
+            isOpeningConnection = false
+            onConnectionActivityChanged(false)
+        }
         await action()
     }
 

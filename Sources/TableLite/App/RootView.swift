@@ -15,16 +15,18 @@ struct RootView: View {
 
     @State private var connectionForm: ConnectionsView.InitialForm?
     @State private var hasOpenedWorkspace = false
+    @State private var isConnectingFromStartup = false
 
     var body: some View {
         let session = environment.sessionManager.activeSession
+        let readyForWorkspace = isConnectingFromStartup ? false : session?.state.isConnected
         Group {
-            if let session, hasOpenedWorkspace || session.state.isConnected {
+            if let session, hasOpenedWorkspace || readyForWorkspace == true {
                 WorkspaceView(session: session) { connectionForm = $0 }
                     // 切换连接时重置工作区的本地界面状态（搜索框、标签惰性创建等）。
                     .id(session.id)
             } else {
-                ConnectionsView()
+                ConnectionsView(onConnectionActivityChanged: { isConnectingFromStartup = $0 })
             }
         }
         .focusedSceneValue(\.appActions, appActions)
@@ -40,9 +42,9 @@ struct RootView: View {
                 .frame(width: 0, height: 0)
         )
         .sheet(item: $connectionForm) { request in
-            ConnectionsView(initialForm: request) { connectionForm = nil }
+            ConnectionsView(initialForm: request, onConnectionOpened: { connectionForm = nil })
         }
-        .onChange(of: session?.state.isConnected, initial: true) { _, connected in
+        .onChange(of: readyForWorkspace, initial: true) { _, connected in
             // 首次连接成功前保留列表里的进度、错误详情和 SSH 凭据弹窗。
             if connected == true { hasOpenedWorkspace = true }
             if connected == nil {

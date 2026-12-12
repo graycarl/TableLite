@@ -118,10 +118,14 @@ public final class ConnectionSession: Identifiable {
 
     // MARK: 连接配置更新
 
-    /// 更新连接配置；返回是否需要重连（主机 / 端口 / SSH 变化）。
+    func requiresReconnect(for newConnection: Connection) -> Bool {
+        newConnection.mysql != connection.mysql || newConnection.ssh != connection.ssh
+    }
+
+    /// 更新连接配置；返回是否需要重连（MySQL / SSH 配置变化）。
     @discardableResult
     public func updateConnection(_ newConnection: Connection) -> Bool {
-        let needsReconnect = newConnection.mysql != connection.mysql || newConnection.ssh != connection.ssh
+        let needsReconnect = requiresReconnect(for: newConnection)
         connection = newConnection
         isReadOnly = newConnection.isReadOnly
         return needsReconnect

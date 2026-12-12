@@ -71,6 +71,10 @@ public final class SessionManager {
         sshSecrets: SSHSecrets? = nil
     ) async throws -> ConnectionSession {
         if let existing = session(id: connection.id) {
+            // 待提交的行属于旧连接目标；即使配置早已落盘，也不能带着它们切到新目标。
+            if existing.requiresReconnect(for: connection), existing.tabs.contains(where: \.hasPendingChanges) {
+                throw SessionManagerError.pendingChangesPreventConfigurationUpdate
+            }
             activeSessionID = connection.id
             existing.sshSecretRequester = sshSecretRequester
             let needsReconnect = existing.updateConnection(connection)
