@@ -60,6 +60,7 @@ private struct ConnectionListContent: View {
     var presentsAsSheet: Bool
     @Environment(\.dismiss) private var dismiss
     @FocusState private var searchFocused: Bool
+    @State private var availableSize = CGSize(width: 560, height: 420)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -89,8 +90,9 @@ private struct ConnectionListContent: View {
             .opacity(0)
             .accessibilityHidden(true)
         }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { availableSize = $0 }
         .sheet(isPresented: $viewModel.isFormPresented) {
-            ConnectionFormView(form: $viewModel.formState, viewModel: viewModel)
+            ConnectionFormView(form: $viewModel.formState, viewModel: viewModel, availableSize: availableSize)
         }
         .sheet(item: $viewModel.failurePresentation) { presentation in
             ConnectionFailureDetailView(
@@ -453,7 +455,7 @@ private struct ConnectionRowView: View {
         .padding(.horizontal, AppSpacing.m)
         .frame(height: 52)
         .background(
-            Color.primary.opacity(isSelected ? 0.08 : (isHovering ? 0.04 : 0)),
+            Color.primary.opacity(!isSelected && isHovering ? 0.04 : 0),
             in: RoundedRectangle(cornerRadius: AppRadius.m)
         )
         .contentShape(Rectangle())

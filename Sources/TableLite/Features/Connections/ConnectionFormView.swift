@@ -7,6 +7,7 @@ struct ConnectionFormView: View {
 
     @Binding var form: ConnectionFormState
     @Bindable var viewModel: ConnectionListViewModel
+    let availableSize: CGSize
 
     @State private var isPrivateKeyPickerPresented = false
     @State private var editedFields: Set<Field> = []
@@ -17,7 +18,7 @@ struct ConnectionFormView: View {
     private typealias Field = ConnectionFormIssue.Field
     private let labelWidth: CGFloat = 76
     private let portWidth: CGFloat = 80
-    private let maxFieldHeight: CGFloat = 500
+    private let maxFieldHeight: CGFloat = 560
     private var fieldIndent: CGFloat { labelWidth + AppSpacing.m }
 
     var body: some View {
@@ -35,7 +36,8 @@ struct ConnectionFormView: View {
             footer(canSave: issues.isEmpty)
         }
         .font(AppFont.body)
-        .frame(minWidth: 520, idealWidth: 660, maxWidth: 660)
+        .frame(width: min(660, availableSize.width))
+        .frame(maxHeight: availableSize.height - AppSpacing.xl)
         .background(AppColor.content)
         .presentationSizing(.fitted)
         .onChange(of: form) { _, _ in viewModel.invalidateTestResult() }
@@ -140,7 +142,8 @@ struct ConnectionFormView: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
-        .frame(width: 220)
+        .fixedSize()
+        .padding(.leading, fieldIndent)
         .accessibilityIdentifier("sheet.connection.mode")
     }
 
