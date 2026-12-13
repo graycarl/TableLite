@@ -360,6 +360,7 @@ public enum SessionManagerError: Error, LocalizedError, Equatable {
     /// 超过同时保持的连接上限（`specs/01-connections.md` §6）。
     case connectionLimitReached(limit: Int)
     case sessionNotFound(UUID)
+    case pendingChangesPreventConfigurationUpdate
 
     public var errorDescription: String? {
         switch self {
@@ -367,6 +368,8 @@ public enum SessionManagerError: Error, LocalizedError, Equatable {
             return "同时保持的连接已达上限，请先断开一个不用的连接。"
         case .sessionNotFound:
             return "找不到对应的连接。"
+        case .pendingChangesPreventConfigurationUpdate:
+            return "该连接有未提交的修改。请先提交或放弃这些修改，再更改连接参数。"
         }
     }
 }

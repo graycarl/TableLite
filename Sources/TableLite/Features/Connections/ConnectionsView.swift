@@ -10,27 +10,50 @@ struct ConnectionsView: View {
 
     @Environment(AppEnvironment.self) private var environment
     @State private var viewModel: ConnectionListViewModel?
-    var presentsAsSheet: Bool
+    enum InitialForm: Identifiable {
+        case create
+        case edit(Connection)
 
-    init(presentsAsSheet: Bool = false) {
-        self.presentsAsSheet = presentsAsSheet
+        var id: String {
+            switch self {
+            case .create: "create"
+            case .edit(let connection): connection.id.uuidString
+            }
+        }
     }
+
+    var initialForm: InitialForm? = nil
+    var onConnectionActivityChanged: @MainActor (Bool) -> Void = { _ in }
+    var onConnectionOpened: @MainActor () -> Void = {}
 
     var body: some View {
         Group {
             if let viewModel {
-                ConnectionListContent(viewModel: viewModel, presentsAsSheet: presentsAsSheet)
+                ConnectionListContent(viewModel: viewModel, presentsAsSheet: initialForm != nil)
             } else {
                 Color.clear
             }
         }
         .frame(minWidth: 560, minHeight: 420)
+        .background(AppColor.sidebar)
         .navigationTitle("连接")
         .task {
-            if viewModel == nil {
-                viewModel = ConnectionListViewModel(environment: environment)
+            guard viewModel == nil else { return }
+            let model = ConnectionListViewModel(
+                environment: environment,
+                onConnectionActivityChanged: onConnectionActivityChanged,
+                onConnectionOpened: onConnectionOpened
+            )
+            viewModel = model
+            await model.load()
+            switch initialForm {
+            case .create: model.beginCreate()
+            case .edit(let connection):
+                guard let saved = model.connections.first(where: { $0.id == connection.id }) else { return }
+                model.selectedConnectionID = saved.id
+                await model.beginEdit(saved)
+            case nil: break
             }
-            await viewModel?.load()
         }
     }
 }
@@ -43,16 +66,20 @@ private struct ConnectionListContent: View {
     var presentsAsSheet: Bool
     @Environment(\.dismiss) private var dismiss
     @FocusState private var searchFocused: Bool
+    @State private var availableWidth: CGFloat = 560
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if presentsAsSheet {
                 sheetHeader
-                Divider()
             }
-            banners
-            content
-            Divider()
+            VStack(spacing: AppSpacing.l) {
+                banners
+                content
+            }
+            .padding(AppSpacing.xxl)
+            .frame(maxWidth: 740)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             bottomBar
         }
         .background {
@@ -69,8 +96,10 @@ private struct ConnectionListContent: View {
             .opacity(0)
             .accessibilityHidden(true)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }
+        .interactiveDismissDisabled(viewModel.isOpeningConnection)
         .sheet(isPresented: $viewModel.isFormPresented) {
-            ConnectionFormView(form: $viewModel.formState, viewModel: viewModel)
+            ConnectionFormView(form: $viewModel.formState, viewModel: viewModel, availableWidth: availableWidth)
         }
         .sheet(item: $viewModel.failurePresentation) { presentation in
             ConnectionFailureDetailView(
@@ -142,9 +171,9 @@ private struct ConnectionListContent: View {
     // MARK: 提示
 
     private var sheetHeader: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: AppSpacing.s) {
             Text("连接")
-                .font(.headline)
+                .font(AppFont.title)
             Spacer()
             Button {
                 dismiss()
@@ -152,13 +181,16 @@ private struct ConnectionListContent: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .bold))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.subtle)
             .help("关闭")
             .accessibilityLabel("关闭")
             .accessibilityIdentifier("connections.sheet.close")
+            .disabled(viewModel.isOpeningConnection)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, AppSpacing.xxl)
+        .padding(.vertical, AppSpacing.m)
+        .background(AppColor.bar)
+        .overlay(alignment: .bottom) { AppColor.rowSeparator.frame(height: 1) }
     }
 
     @ViewBuilder
@@ -173,10 +205,8 @@ private struct ConnectionListContent: View {
                 Button("知道了") { Task { await viewModel.dismissNotices() } }
                     .controlSize(.small)
             }
-            .padding(10)
-            .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-            .padding(.horizontal, 20)
-            .padding(.bottom, 8)
+            .padding(AppSpacing.m)
+            .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: AppRadius.l))
         }
         if let error = viewModel.errorMessage {
             HStack(alignment: .top, spacing: 8) {
@@ -188,10 +218,8 @@ private struct ConnectionListContent: View {
                 Button("关闭") { viewModel.dismissError() }
                     .controlSize(.small)
             }
-            .padding(10)
-            .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-            .padding(.horizontal, 20)
-            .padding(.bottom, 8)
+            .padding(AppSpacing.m)
+            .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: AppRadius.l))
         }
     }
 
@@ -199,57 +227,44 @@ private struct ConnectionListContent: View {
 
     @ViewBuilder
     private var content: some View {
-        if viewModel.connections.isEmpty {
-            emptyState
-        } else {
-            searchField
-            if viewModel.filteredConnections.isEmpty {
+        if !viewModel.connections.isEmpty {
+            AppSearchField(
+                prompt: "搜索连接…", identifier: "connections.search",
+                text: $viewModel.searchText, isFocused: $searchFocused
+            )
+        }
+        Group {
+            if viewModel.isLoading && viewModel.connections.isEmpty {
+                ProgressView()
+                    .controlSize(.small)
+            } else if viewModel.connections.isEmpty {
+                emptyState
+            } else if viewModel.filteredConnections.isEmpty {
                 noMatchesState
             } else {
                 connectionList
             }
         }
-    }
-
-    private var searchField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-            TextField("搜索连接…", text: $viewModel.searchText)
-                .accessibilityIdentifier("connections.search")
-                .textFieldStyle(.plain)
-                .font(AppFont.body)
-                .focused($searchFocused)
-            if !viewModel.searchText.isEmpty {
-                Button {
-                    viewModel.searchText = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("清除搜索")
-                .accessibilityIdentifier("connections.search.clear")
-            }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(AppColor.content, in: RoundedRectangle(cornerRadius: AppRadius.l))
+        .clipShape(RoundedRectangle(cornerRadius: AppRadius.l))
+        .overlay {
+            RoundedRectangle(cornerRadius: AppRadius.l)
+                .strokeBorder(AppColor.rowSeparator)
+                .allowsHitTesting(false)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: AppRadius.m))
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
     }
 
     private var emptyState: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: AppSpacing.l) {
             Image(systemName: "cylinder.split.1x2")
-                .font(.system(size: 28))
-                .foregroundStyle(.tertiary)
-            Text("还没有连接")
-                .font(AppFont.body)
+                .font(.system(size: 24))
                 .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text("还没有连接")
+                .font(AppFont.title)
             Button("新建连接") { viewModel.beginCreate() }
-                .controlSize(.small)
+                .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("connections.empty.new")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -288,14 +303,11 @@ private struct ConnectionListContent: View {
                     onDelete: { viewModel.requestDelete(connection) }
                 )
                 .tag(connection.id)
-                .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
+                .listRowInsets(EdgeInsets(top: AppSpacing.xxs, leading: AppSpacing.s,
+                                          bottom: AppSpacing.xxs, trailing: AppSpacing.s))
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
-                .simultaneousGesture(
-                    TapGesture(count: 2).onEnded {
-                        Task { await viewModel.connect(connection) }
-                    }
-                )
+                .simultaneousGesture(TapGesture(count: 2).onEnded { connect(connection) })
                 .contextMenu {
                     Button("编辑…") { Task { await viewModel.beginEdit(connection) } }
                     Button("复制为新连接") { Task { await viewModel.duplicate(connection) } }
@@ -308,10 +320,11 @@ private struct ConnectionListContent: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .contentMargins(.vertical, AppSpacing.xxs, for: .scrollContent)
     }
 
     private var bottomBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: AppSpacing.s) {
             Button {
                 viewModel.beginCreate()
             } label: {
@@ -326,24 +339,35 @@ private struct ConnectionListContent: View {
             if viewModel.hasReconnectableSessions {
                 Button("恢复全部") { Task { await viewModel.reconnectAll() } }
                     .buttonStyle(.subtle)
+                    .disabled(viewModel.isOpeningConnection)
             }
 
             Button("连接") {
-                guard let connection = selectedConnection else { return }
-                Task { await viewModel.connect(connection) }
+                if let selectedConnection { connect(selectedConnection) }
             }
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
             .accessibilityIdentifier("connections.connect")
-            .disabled(selectedConnection == nil)
+            .disabled(viewModel.isOpeningConnection || (selectedConnection.map(isConnecting) ?? true))
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, AppSpacing.xxl)
+        .padding(.vertical, AppSpacing.l)
+        .frame(maxWidth: 740)
+        .frame(maxWidth: .infinity)
+        .background(AppColor.bar)
+        .overlay(alignment: .top) { AppColor.rowSeparator.frame(height: 1) }
     }
 
-    private var selectedConnection: Connection? {
-        guard let selectedID = viewModel.selectedConnectionID else { return nil }
-        return viewModel.connections.first { $0.id == selectedID }
+    private var selectedConnection: Connection? { viewModel.selectedConnection }
+
+    private func isConnecting(_ connection: Connection) -> Bool {
+        if case .connecting = viewModel.status(for: connection) { return true }
+        return false
+    }
+
+    private func connect(_ connection: Connection) {
+        guard !isConnecting(connection) else { return }
+        Task { await viewModel.connect(connection) }
     }
 }
 
@@ -370,7 +394,18 @@ private struct ConnectionStatusIndicator: View {
                 dot(.secondary)
             }
         }
-        .frame(width: 14, height: 14)
+        .frame(width: 16, height: 16)
+        .accessibilityLabel(statusLabel)
+    }
+
+    private var statusLabel: String {
+        switch status {
+        case .notConnected: "未连接"
+        case .connecting(let step): step.progressText
+        case .connected: "已连接"
+        case .needsReconnect: "需要重新连接"
+        case .failed: "连接失败"
+        }
     }
 
     private func dot(_ style: Color) -> some View {
@@ -394,68 +429,42 @@ private struct ConnectionRowView: View {
     @State private var isHovering = false
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: AppSpacing.m) {
             ConnectionStatusIndicator(status: status)
+            if connection.color != .none {
+                RoundedRectangle(cornerRadius: AppRadius.s)
+                    .fill(connection.color.swatchColor)
+                    .frame(width: 4, height: 24)
+                    .accessibilityHidden(true)
+            } else {
+                Color.clear.frame(width: 4, height: 24)
+                    .accessibilityHidden(true)
+            }
 
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    if connection.color != .none {
-                        Circle()
-                            .fill(connection.color.swatchColor)
-                            .frame(width: 8, height: 8)
-                    }
+            VStack(alignment: .leading, spacing: AppSpacing.xxs) {
+                HStack(spacing: AppSpacing.xs) {
                     Text(connection.name)
-                        .font(AppFont.body)
-                        .fontWeight(.medium)
+                        .font(AppFont.body.weight(.semibold))
                         .lineLimit(1)
-                    if isCurrent {
-                        badge("当前")
-                    }
-                    if connection.ssh.enabled {
-                        badge("SSH")
-                    }
-                    if connection.isReadOnly {
-                        HStack(spacing: 2) {
-                            Image(systemName: "lock.fill")
-                                .font(.system(size: 8))
-                            Text("只读")
-                        }
-                        .font(.system(size: 9))
-                        .foregroundStyle(.orange)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 3)
-                                .stroke(Color.orange.opacity(0.4))
-                        )
-                    }
+                    if isCurrent { badge("当前") }
+                    if connection.ssh.enabled { badge("SSH") }
+                    if connection.isReadOnly { badge("只读", icon: "lock.fill") }
                 }
                 Text(connection.summary)
-                    .font(AppFont.caption)
+                    .font(AppFont.secondary)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-            Spacer(minLength: 8)
-
-            if isHovering, showsHoverActions {
-                HStack(spacing: 2) {
-                    iconButton("pencil", id: "connections.row.edit", help: "编辑", action: onEdit)
-                    iconButton("plus.square.on.square", id: "connections.row.duplicate", help: "复制为新连接", action: onDuplicate)
-                    iconButton("trash", id: "connections.row.delete", help: "删除", action: onDelete)
-                }
-                .transition(.opacity)
-            } else {
-                accessory
-            }
+            trailingActions
+                .frame(width: 144, alignment: .trailing)
         }
-        .padding(.horizontal, 8)
-        .frame(height: 54)
+        .padding(.horizontal, AppSpacing.m)
+        .frame(height: 52)
         .background(
-            isSelected
-                ? Color.accentColor.opacity(0.12)
-                : (isHovering ? Color.primary.opacity(0.04) : Color.clear),
+            Color.primary.opacity(!isSelected && isHovering ? 0.04 : 0),
             in: RoundedRectangle(cornerRadius: AppRadius.m)
         )
         .contentShape(Rectangle())
@@ -466,6 +475,19 @@ private struct ConnectionRowView: View {
         .accessibilityValue(connection.summary)
     }
 
+    @ViewBuilder
+    private var trailingActions: some View {
+        if isHovering, showsHoverActions {
+            HStack(spacing: AppSpacing.xxs) {
+                iconButton("pencil", id: "connections.row.edit", help: "编辑", action: onEdit)
+                iconButton("plus.square.on.square", id: "connections.row.duplicate", help: "复制为新连接", action: onDuplicate)
+                iconButton("trash", id: "connections.row.delete", help: "删除", action: onDelete)
+            }
+        } else {
+            accessory
+        }
+    }
+
     private var showsHoverActions: Bool {
         switch status {
         case .notConnected, .connected: return true
@@ -473,16 +495,17 @@ private struct ConnectionRowView: View {
         }
     }
 
-    private func badge(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 9, weight: .medium))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 4)
-            .padding(.vertical, 1)
-            .overlay(
-                RoundedRectangle(cornerRadius: 3)
-                    .stroke(Color.secondary.opacity(0.3))
-            )
+    private func badge(_ text: String, icon: String? = nil) -> some View {
+        HStack(spacing: AppSpacing.xxs) {
+            if let icon { Image(systemName: icon) }
+            Text(text)
+        }
+        .font(AppFont.caption)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, AppSpacing.xs)
+        .padding(.vertical, 1)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: AppRadius.s))
+        .fixedSize()
     }
 
     private func iconButton(_ symbol: String, id: String, help: String, action: @escaping () -> Void) -> some View {
@@ -505,16 +528,16 @@ private struct ConnectionRowView: View {
                 .font(AppFont.caption)
                 .foregroundStyle(.secondary)
         case .failed:
-            HStack(spacing: 6) {
-                Button("查看详情") { onDetails() }
-                    .controlSize(.small)
-                    .buttonStyle(.subtle)
-                Button("重新连接") { onReconnect() }
-                    .controlSize(.small)
+            HStack(spacing: AppSpacing.xxs) {
+                Button("查看详情", action: onDetails)
+                Button("重新连接", action: onReconnect)
             }
+            .controlSize(.small)
+            .buttonStyle(.subtle)
         case .needsReconnect:
-            Button("重新连接") { onReconnect() }
+            Button("重新连接", action: onReconnect)
                 .controlSize(.small)
+                .buttonStyle(.subtle)
         case .notConnected, .connected:
             EmptyView()
         }

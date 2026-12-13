@@ -187,6 +187,11 @@ public final class Tab: Identifiable {
     /// 重连后刷新该标签的数据；由内容视图装配时设置。
     @ObservationIgnored public var reloadAfterReconnect: (@MainActor () async -> Void)?
 
+    func releaseContent() {
+        content = nil
+        reloadAfterReconnect = nil
+    }
+
     public init(id: UUID = UUID(), kind: TabKind, queryNumber: Int = 0, isStale: Bool = false, hasPendingChanges: Bool = false) {
         self.id = id
         self.kind = kind

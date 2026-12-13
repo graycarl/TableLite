@@ -30,6 +30,7 @@ enum AppFont {
     static let body = Font.system(size: 13)
     static let secondary = Font.system(size: 12)
     static let caption = Font.system(size: 11)
+    static let title = Font.system(size: 15, weight: .semibold)
 }
 
 /// 表面层级：侧栏 / 内容 / 字段栏 / 横条 / 表头 / 行分隔线。
@@ -80,6 +81,67 @@ enum AppColor {
     static let rowSeparator = Color(nsColor: AppNSColor.rowSeparator)
 }
 
+/// 横向区域边界，颜色与面板拖拽边、网格行线一致。
+struct AppSeparator: View {
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        Rectangle()
+            .fill(contrast == .increased ? Color(nsColor: .separatorColor) : AppColor.rowSeparator)
+            .frame(height: 1)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    func appInputSurface(isFocused: Bool = false) -> some View {
+        self
+            .background(AppColor.content, in: RoundedRectangle(cornerRadius: AppRadius.m))
+            .overlay {
+                RoundedRectangle(cornerRadius: AppRadius.m)
+                    .strokeBorder(isFocused ? Color.accentColor : AppColor.rowSeparator)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
+/// 置于侧栏或连接列表的低对比背景之上，同系统外观一起切换。
+struct AppSearchField: View {
+    let prompt: String
+    let identifier: String
+    @Binding var text: String
+    @FocusState.Binding var isFocused: Bool
+
+    var body: some View {
+        HStack(spacing: AppSpacing.xs) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField(prompt, text: $text)
+                .textFieldStyle(.plain)
+                .focused($isFocused)
+                .accessibilityIdentifier(identifier)
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                    isFocused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清除搜索")
+                .accessibilityIdentifier("\(identifier).clear")
+            }
+        }
+        .font(AppFont.body)
+        .padding(.horizontal, AppSpacing.s)
+        .frame(height: AppMetrics.inputHeight)
+        .appInputSurface(isFocused: isFocused)
+    }
+}
+
 @MainActor
 enum AppImage {
     /// 网格和字段栏共用的左上角改动标记；没有对应的系统符号。
@@ -102,6 +164,9 @@ enum AppImage {
 /// 尺寸刻度：表格行高、侧栏行高、工具栏控件高度。
 enum AppMetrics {
     static let tableRowHeight: CGFloat = 26
+    static let sidebarRowHeight: CGFloat = 27
+    static let inputHeight: CGFloat = 28
+    static let workspaceBarHeight: CGFloat = 30
 }
 
 /// 次级操作按钮（按钮第三档，`06-ui-layer.md` §10）。

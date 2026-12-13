@@ -13,16 +13,20 @@ struct RootView: View {
 
     @Environment(AppEnvironment.self) private var environment
 
-    @State private var showConnectionList = false
+    @State private var connectionForm: ConnectionsView.InitialForm?
+    @State private var hasOpenedWorkspace = false
+    @State private var isConnectingFromStartup = false
 
     var body: some View {
+        let session = environment.sessionManager.activeSession
+        let readyForWorkspace = isConnectingFromStartup ? false : session?.state.isConnected
         Group {
-            if let session = environment.sessionManager.activeSession {
-                WorkspaceView(session: session)
+            if let session, hasOpenedWorkspace || readyForWorkspace == true {
+                WorkspaceView(session: session) { connectionForm = $0 }
                     // 切换连接时重置工作区的本地界面状态（搜索框、标签惰性创建等）。
                     .id(session.id)
             } else {
-                ConnectionsView()
+                ConnectionsView(onConnectionActivityChanged: { isConnectingFromStartup = $0 })
             }
         }
         .focusedSceneValue(\.appActions, appActions)
@@ -37,12 +41,16 @@ struct RootView: View {
             WindowConfigurator(autosaveName: environment.windowFrameAutosaveName)
                 .frame(width: 0, height: 0)
         )
-        .sheet(isPresented: $showConnectionList) {
-            ConnectionsView(presentsAsSheet: true)
+        .sheet(item: $connectionForm) { request in
+            ConnectionsView(initialForm: request, onConnectionOpened: { connectionForm = nil })
         }
-        // 连接成功后主区已切到工作区，顺手关掉连接管理 sheet
-        .onChange(of: environment.sessionManager.activeSessionID) { _, newValue in
-            if newValue != nil { showConnectionList = false }
+        .onChange(of: readyForWorkspace, initial: true) { _, connected in
+            // 首次连接成功前保留列表里的进度、错误详情和 SSH 凭据弹窗。
+            if connected == true { hasOpenedWorkspace = true }
+            if connected == nil {
+                hasOpenedWorkspace = false
+                connectionForm = nil
+            }
         }
         // Console Log 的容量 / 落盘偏好改了立刻生效（`specs/11-preferences.md` §7）。
         .onChange(of: environment.preferences.consoleLogCapacity) { _, _ in
@@ -56,8 +64,8 @@ struct RootView: View {
     private var appActions: AppActions {
         var newConnection: (@MainActor () -> Void)?
         // 没有会话时，连接列表自己的 `+ 新建连接`（⌘N）负责打开表单。
-        if environment.sessionManager.activeSession != nil {
-            newConnection = { showConnectionList = true }
+        if hasOpenedWorkspace && environment.sessionManager.activeSession != nil {
+            newConnection = { connectionForm = .create }
         }
         return AppActions(
             newConnection: newConnection,

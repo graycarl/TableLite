@@ -44,6 +44,30 @@ final class SessionManagerTests: XCTestCase {
         XCTAssertEqual(connectCount, 1)
     }
 
+    func testApplyingSavedTransportChangesDoesNotCarryPendingRowsToAnotherServer() async throws {
+        let connection = SessionTestSupport.connection(name: "A")
+        let session = try await harness.manager.connect(connection, password: nil)
+        var updated = connection
+        updated.mysql.host = "different.example.test"
+        try await harness.connections.upsert(updated)
+
+        let tab = session.openTableData(database: "app_dev", table: "users")
+        tab.hasPendingChanges = true
+        let other = SessionTestSupport.connection(name: "B")
+        _ = try await harness.manager.connect(other, password: nil)
+
+        do {
+            _ = try await harness.manager.connect(updated, password: nil)
+            XCTFail("不能把暂存修改带到新服务器")
+        } catch let error as SessionManagerError {
+            XCTAssertEqual(error, .pendingChangesPreventConfigurationUpdate)
+        }
+
+        XCTAssertEqual(harness.manager.activeSessionID, other.id)
+        XCTAssertEqual(session.connection.mysql.host, connection.mysql.host)
+        XCTAssertTrue(tab.hasPendingChanges)
+    }
+
     // MARK: 空闲回收
 
     func testIdleReaperOnlyRecyclesTablessConnections() async throws {

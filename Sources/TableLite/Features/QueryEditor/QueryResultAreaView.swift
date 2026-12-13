@@ -15,7 +15,7 @@ struct QueryResultAreaView: View {
     var body: some View {
         VStack(spacing: 0) {
             tabBar
-            Divider()
+            AppSeparator()
             content
         }
         .background(AppColor.content)
@@ -83,10 +83,10 @@ struct QueryResultAreaView: View {
 
     private var summary: some View {
         Text(summaryText)
-            .font(.callout)
+            .font(AppFont.secondary)
             .foregroundStyle(.secondary)
             .monospacedDigit()
-            .padding(.horizontal, 12)
+            .padding(.horizontal, AppSpacing.l)
     }
 
     private var summaryText: String {
@@ -146,12 +146,12 @@ private struct ResultTabButton: View {
                         .foregroundStyle(.red)
                 }
                 Text(result.title)
-                    .font(.callout)
-                    .foregroundStyle(result.isFailure && !isActive ? Color.red : Color.primary)
+                    .font(AppFont.secondary.weight(isActive ? .semibold : .regular))
+                    .foregroundStyle(result.isFailure && !isActive ? Color.red : isActive ? .primary : .secondary)
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, AppSpacing.l)
             .frame(height: height)
-            .background(isActive ? Color(nsColor: .windowBackgroundColor) : Color.clear)
+            .background(isActive ? AppColor.content : Color.clear)
             .overlay(alignment: .bottom) {
                 if isActive {
                     Rectangle().fill(Color.accentColor).frame(height: 2)

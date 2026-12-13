@@ -31,7 +31,10 @@ struct QueryResultGridView: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let coordinator = context.coordinator
+        Self.makeScrollView(coordinator: context.coordinator)
+    }
+
+    static func makeScrollView(coordinator: QueryResultGridCoordinator) -> NSScrollView {
         let tableView = QueryResultTableView()
         tableView.gridCoordinator = coordinator
         coordinator.tableView = tableView
@@ -45,7 +48,7 @@ struct QueryResultGridView: NSViewRepresentable {
         tableView.backgroundColor = AppNSColor.content
         tableView.columnAutoresizingStyle = .noColumnAutoresizing
         tableView.style = .plain
-        // 不画网格线：分行靠数据行的隔行底色（`docs/tech-designs/07-data-grid.md` §4）。
+        // 行线和隔行底色由 GridCanvasView 统一绘制（`07-data-grid.md` §4.1）。
         tableView.gridStyleMask = []
         tableView.intercellSpacing = NSSize(width: 0, height: 1)
         tableView.rowHeight = coordinator.rowHeight
@@ -66,6 +69,13 @@ struct QueryResultGridView: NSViewRepresentable {
         scrollView.borderType = .noBorder
         scrollView.drawsBackground = true
         scrollView.backgroundColor = AppNSColor.content
+        scrollView.contentView.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            coordinator,
+            selector: #selector(QueryResultGridCoordinator.clipViewFrameDidChange(_:)),
+            name: NSView.frameDidChangeNotification,
+            object: scrollView.contentView
+        )
 
         coordinator.rebuildColumns()
         coordinator.reloadData()
@@ -132,7 +142,7 @@ final class QueryResultGridCoordinator: NSObject, NSTableViewDataSource, NSTable
         max(AppMetrics.tableRowHeight, CGFloat(fontSize) + 13)
     }
 
-    /// 只给有数据的行画交替底色；空白区域由 `textBackgroundColor` 保持干净。
+    /// 只给有数据的行画交替底色；空白区域保留内容底色。
     private var lastAlternateRowColors: Bool?
     private var lastFontSize: Double?
 
@@ -467,8 +477,8 @@ final class QueryResultGridCoordinator: NSObject, NSTableViewDataSource, NSTable
         refreshGridCanvas()
     }
 
-    /// 可视区变化（窗口缩放 / 拖动结果区高度 / 滚动）后重设画布宽度。
-    @objc func clipViewBoundsDidChange(_ notification: Notification) {
+    /// 首次布局与窗口缩放之后重设画布宽度，不必随滚动重算。
+    @objc func clipViewFrameDidChange(_ notification: Notification) {
         refreshGridCanvas()
     }
 

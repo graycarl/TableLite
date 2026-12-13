@@ -67,6 +67,26 @@ final class ConnectionListViewModelTests: XCTestCase {
         XCTAssertTrue(viewModel.filteredConnections.isEmpty)
     }
 
+    func testSearchClearsOnlySelectionItHides() async throws {
+        let local = StoreTestSupport.connection(name: "本地开发")
+        let staging = StoreTestSupport.connection(name: "预发布")
+        try await harness.connections.upsert(local)
+        try await harness.connections.upsert(staging)
+        let viewModel = makeViewModel()
+        await viewModel.load()
+        viewModel.selectedConnectionID = local.id
+
+        viewModel.searchText = "本地"
+        XCTAssertEqual(viewModel.selectedConnection?.id, local.id)
+
+        viewModel.searchText = "预发布"
+        XCTAssertNil(viewModel.selectedConnection)
+        XCTAssertNil(viewModel.selectedConnectionID)
+
+        viewModel.searchText = ""
+        XCTAssertNil(viewModel.selectedConnection)
+    }
+
     // MARK: 状态
 
     func testStatusReflectsSessionState() async throws {
@@ -107,6 +127,57 @@ final class ConnectionListViewModelTests: XCTestCase {
         XCTAssertEqual(saved.name, "新连接")
         XCTAssertEqual(try harness.environment.credentials.password(for: saved.id, kind: .mysqlPassword), "secret")
         XCTAssertEqual(outcome?.sessionPassword, "secret")
+    }
+
+    func testEditingCurrentConnectionAppliesReadOnlyInPlaceWithPendingChanges() async throws {
+        let connection = StoreTestSupport.connection()
+        try await harness.connections.upsert(connection)
+        let session = try await harness.manager.connect(connection, password: nil)
+        let tab = session.openTableData(database: "app_dev", table: "users")
+        let table = TableDataViewModel(
+            session: session, tab: tab, preferences: harness.environment.preferences, clock: harness.environment.clock
+        )
+        tab.content = table
+        table.pendingStore.apply(.beginInsertion(id: UUID()))
+        table.syncPendingFlag()
+
+        let viewModel = makeViewModel()
+        await viewModel.beginEdit(connection)
+        viewModel.formState.portText = "3307"
+        await viewModel.saveAndApplyCurrentForm()
+
+        XCTAssertTrue(viewModel.isFormPresented)
+        XCTAssertNotNil(viewModel.formSaveError)
+        XCTAssertEqual(session.connection.mysql.port, connection.mysql.port)
+        let stored = try await harness.connections.connection(id: connection.id)
+        XCTAssertEqual(stored?.mysql.port, connection.mysql.port)
+
+        viewModel.formState.portText = String(connection.mysql.port)
+        viewModel.formState.isReadOnly = true
+        await viewModel.saveAndApplyCurrentForm()
+
+        XCTAssertFalse(viewModel.isFormPresented)
+        XCTAssertTrue(session.isReadOnly)
+        XCTAssertTrue(table.hasPendingChanges)
+
+        session.closeTab(tab)
+        XCTAssertNil(tab.content)
+    }
+
+    func testEditCurrentConnectionUsesUpdatedPort() async throws {
+        let connection = StoreTestSupport.connection()
+        try await harness.connections.upsert(connection)
+        let session = try await harness.manager.connect(connection, password: nil)
+        let viewModel = makeViewModel()
+        await viewModel.beginEdit(connection)
+        viewModel.formState.portText = "3307"
+
+        await viewModel.saveAndApplyCurrentForm()
+
+        XCTAssertTrue(harness.manager.activeSession === session)
+        XCTAssertTrue(session.state.isConnected)
+        let parameters = await harness.mysql.currentParameters
+        XCTAssertEqual(parameters?.port, 3307)
     }
 
     func testSaveCurrentFormRejectsInvalidConfiguration() async throws {
@@ -153,6 +224,22 @@ final class ConnectionListViewModelTests: XCTestCase {
         XCTAssertEqual(try harness.environment.credentials.password(for: copy.id, kind: .mysqlPassword), "secret")
     }
 
+    func testDeleteRequestKeepsConnectionAndCredentialsUntilConfirmed() async throws {
+        let connection = StoreTestSupport.connection()
+        try await harness.connections.upsert(connection)
+        try harness.environment.credentials.setPassword("secret", for: connection.id, kind: .mysqlPassword)
+        let viewModel = makeViewModel()
+        await viewModel.load()
+
+        viewModel.requestDelete(connection)
+
+        XCTAssertEqual(viewModel.pendingDeletion?.id, connection.id)
+        XCTAssertNil(viewModel.pendingChangesDeletion)
+        let saved = try await harness.connections.connection(id: connection.id)
+        XCTAssertNotNil(saved)
+        XCTAssertEqual(try harness.environment.credentials.password(for: connection.id, kind: .mysqlPassword), "secret")
+    }
+
     func testDeleteRemovesConnectionAndCredentials() async throws {
         let connection = StoreTestSupport.connection()
         try await harness.connections.upsert(connection)
@@ -172,17 +259,39 @@ final class ConnectionListViewModelTests: XCTestCase {
         let connection = StoreTestSupport.connection()
         try await harness.connections.upsert(connection)
         try harness.environment.credentials.setPassword("secret", for: connection.id, kind: .mysqlPassword)
-        let viewModel = makeViewModel()
+        var didOpen = false
+        let viewModel = ConnectionListViewModel(environment: harness.environment, onConnectionOpened: { didOpen = true })
         await viewModel.load()
 
         await viewModel.connect(connection)
 
+        XCTAssertTrue(didOpen)
         XCTAssertNil(viewModel.passwordPrompt)
         XCTAssertNil(viewModel.failurePresentation)
         XCTAssertEqual(harness.manager.sessions.count, 1)
         XCTAssertTrue(harness.manager.sessions[0].state.isConnected)
         let parameters = await harness.mysql.currentParameters
         XCTAssertEqual(parameters?.password, "secret")
+    }
+
+    func testBatchRecoveryKeepsConnectionActivityAcrossAllSessions() async throws {
+        let first = StoreTestSupport.connection(name: "A")
+        let second = StoreTestSupport.connection(name: "B")
+        let sessionA = try await harness.manager.connect(first, password: nil)
+        let sessionB = try await harness.manager.connect(second, password: nil)
+        await harness.manager.disconnect(id: first.id)
+        await harness.manager.disconnect(id: second.id)
+
+        var activity = [Bool]()
+        let viewModel = ConnectionListViewModel(environment: harness.environment, onConnectionActivityChanged: { busy in
+            activity.append(busy)
+            XCTAssertEqual(sessionA.state.isConnected, !busy)
+            XCTAssertEqual(sessionB.state.isConnected, !busy)
+        })
+
+        await viewModel.reconnectAll()
+
+        XCTAssertEqual(activity, [true, false])
     }
 
     func testConnectWithoutStoredPasswordPrompts() async throws {
@@ -219,11 +328,13 @@ final class ConnectionListViewModelTests: XCTestCase {
         await harness.mysql.setConnectError(MySQLError(
             kind: .authentication, code: 1045, sqlState: "28000", message: "Access denied"
         ))
-        let viewModel = makeViewModel()
+        var didOpen = false
+        let viewModel = ConnectionListViewModel(environment: harness.environment, onConnectionOpened: { didOpen = true })
         await viewModel.load()
 
         await viewModel.connect(connection)
 
+        XCTAssertFalse(didOpen)
         let presentation = try XCTUnwrap(viewModel.failurePresentation)
         XCTAssertEqual(presentation.failure.step, .mysql)
         XCTAssertEqual(presentation.connection?.id, connection.id)

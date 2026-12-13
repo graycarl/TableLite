@@ -15,7 +15,7 @@ struct DatabaseSwitcher: View {
     private static let menuThreshold = 12
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: AppSpacing.xxs) {
             if session.databases.count > Self.menuThreshold {
                 Button {
                     showPopover = true
@@ -23,6 +23,7 @@ struct DatabaseSwitcher: View {
                     label
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("sidebar.db-switcher")
                 .popover(isPresented: $showPopover, arrowEdge: .bottom) {
                     DatabasePickerList(session: session) { showPopover = false }
                         .frame(width: 280, height: 340)
@@ -33,7 +34,10 @@ struct DatabaseSwitcher: View {
                 } label: {
                     label
                 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("sidebar.db-switcher")
                 .disabled(session.databases.isEmpty)
             }
@@ -52,22 +56,27 @@ struct DatabaseSwitcher: View {
                     .lineLimit(2)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.top, 8)
     }
 
     private var label: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: AppSpacing.xs) {
             Image(systemName: "cylinder.split.1x2")
                 .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             Text(session.selectedDatabase ?? "请选择数据库")
                 .lineLimit(1)
                 .truncationMode(.middle)
-            Spacer(minLength: 4)
+            Spacer(minLength: AppSpacing.xxs)
             Image(systemName: "chevron.down")
-                .font(.caption)
+                .font(AppFont.caption)
                 .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
         }
+        .font(AppFont.body)
+        .padding(.horizontal, AppSpacing.s)
+        .frame(maxWidth: .infinity)
+        .frame(height: AppMetrics.inputHeight)
+        .appInputSurface()
         .contentShape(Rectangle())
     }
 

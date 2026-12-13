@@ -2,80 +2,53 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// 连接配置表单（新建 / 编辑共用，`specs/01-connections.md` §2）。
-///
-/// 三块卡片纵向排列：基本信息 → MySQL → SSH 隧道；底部是测试连接 / 取消 / 保存。
-/// 校验一律走 `ConnectionFormState.issues(fileExists:)`，不通过时「保存」禁用并逐条标红。
+/// SSH 设定和基本字段在同一屏，高级选项默认折叠。只有字段区滚动。
 struct ConnectionFormView: View {
 
     @Binding var form: ConnectionFormState
     @Bindable var viewModel: ConnectionListViewModel
+    let availableWidth: CGFloat
 
     @State private var isPrivateKeyPickerPresented = false
-    /// 校验红字的揭示时机（`specs/01-connections.md` §2）：
-    /// 用户编辑过表单（或点过「测试连接」/「保存」）之后才列出来，
-    /// 避免新建连接时一打开就满屏报错。
-    @State private var validationRevealed = false
+    @State private var editedFields: Set<Field> = []
+    @State private var didAttemptTest = false
     @State private var showAdvanced = false
+    @State private var fieldContentHeight: CGFloat?
 
+    private typealias Field = ConnectionFormIssue.Field
     private let labelWidth: CGFloat = 76
-
-    // MARK: - 校验
-
-    private var issues: [ConnectionFormIssue] {
-        form.issues(fileExists: { FileManager.default.fileExists(atPath: $0) })
-    }
-
-    private func error(_ field: ConnectionFormIssue.Field) -> String? {
-        issues.first { $0.field == field }?.message
-    }
-
-    private var charsetOptions: [String] {
-        var options = ConnectionFormState.commonCharsets
-        if !options.contains(form.charset) {
-            options.insert(form.charset, at: 0)
-        }
-        return options
-    }
-
-    // MARK: - Body
+    private let portWidth: CGFloat = 80
+    private let maxFieldHeight: CGFloat = 560
+    private var fieldIndent: CGFloat { labelWidth + AppSpacing.m }
 
     var body: some View {
+        let issues = validationIssues
+        let visibleErrors = Dictionary(
+            issues.lazy.filter { didAttemptTest || editedFields.contains($0.field) }.map { ($0.field, $0.message) },
+            uniquingKeysWith: { first, _ in first }
+        )
+
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text(form.isEditing ? "编辑连接" : "新建连接")
-                    .font(.headline)
-                Spacer()
-                Button {
-                    viewModel.cancelForm()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                }
-                .buttonStyle(.plain)
-                .help("关闭")
-                .accessibilityIdentifier("sheet.connection.close")
+            header
+            sectionRule
+            fields(errors: visibleErrors)
+            sectionRule
+            if let error = viewModel.formSaveError {
+                Label(error, systemImage: "exclamationmark.circle")
+                    .font(AppFont.caption)
+                    .foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, AppSpacing.xxl)
+                    .padding(.vertical, AppSpacing.s)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    connectionCard
-                    if form.sshEnabled {
-                        sshCard
-                    }
-                }
-                .padding(16)
-            }
-            Divider()
-            footer
+            footer(canSave: issues.isEmpty)
         }
-        .frame(width: 660, height: 580)
-        .onChange(of: form) { _, _ in
-            validationRevealed = true
-            if hasAdvancedIssue { showAdvanced = true }
-            viewModel.invalidateTestResult()
-        }
+        .font(AppFont.body)
+        .frame(width: min(660, availableWidth))
+        .background(AppColor.content)
+        .presentationSizing(.fitted)
+        .onChange(of: form) { _, _ in viewModel.invalidateTestResult() }
         .sheet(isPresented: $viewModel.isTestPresented) {
             ConnectionTestView(
                 sshEnabled: form.sshEnabled,
@@ -92,39 +65,104 @@ struct ConnectionFormView: View {
         ) { result in
             if case .success(let urls) = result, let url = urls.first {
                 form.sshPrivateKeyPath = url.path
+                editedFields.insert(.privateKeyPath)
             }
         }
     }
 
-    private var connectionModeBinding: Binding<Bool> {
+    private var header: some View {
+        HStack(spacing: AppSpacing.s) {
+            Text(form.isEditing ? "编辑连接" : "新建连接")
+                .font(AppFont.title)
+            Spacer()
+            Button {
+                viewModel.cancelForm()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(AppFont.caption.weight(.semibold))
+            }
+            .buttonStyle(.subtle)
+            .controlSize(.small)
+            .accessibilityLabel("关闭")
+            .help("关闭")
+            .accessibilityIdentifier("sheet.connection.close")
+        }
+        .padding(.horizontal, AppSpacing.xxl)
+        .padding(.vertical, AppSpacing.m)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(AppColor.sidebar)
+    }
+
+    private func fields(errors: [Field: String]) -> some View {
+        let height = min(fieldContentHeight ?? maxFieldHeight, maxFieldHeight)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: AppSpacing.l) {
+                connectionMode
+                basicFields(errors: errors)
+
+                if form.sshEnabled {
+                    sectionRule
+                    sshFields(errors: errors)
+                }
+
+                sectionRule
+                advancedFields(errors: errors)
+            }
+            .padding(.horizontal, AppSpacing.xxl)
+            .padding(.vertical, AppSpacing.l)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fieldContentHeight = $0 }
+        }
+        // 用内容的自然高度做首选值；空间不足时只压缩滚动区。
+        .frame(idealHeight: height, maxHeight: height)
+    }
+
+    // MARK: - 校验
+
+    private var validationIssues: [ConnectionFormIssue] {
+        form.issues(fileExists: { FileManager.default.fileExists(atPath: $0) })
+    }
+
+    private func editedText(_ keyPath: WritableKeyPath<ConnectionFormState, String>, field: Field) -> Binding<String> {
         Binding(
-            get: { form.sshEnabled },
-            set: { form.sshEnabled = $0 }
+            get: { form[keyPath: keyPath] },
+            set: { value in
+                guard value != form[keyPath: keyPath] else { return }
+                form[keyPath: keyPath] = value
+                editedFields.insert(field)
+            }
         )
     }
 
-    // MARK: - 连接
+    private func isAdvanced(_ field: Field) -> Bool {
+        switch field {
+        case .connectTimeout, .queryTimeout, .keepAliveInterval: true
+        default: false
+        }
+    }
 
-    private var connectionCard: some View {
-        FormCard(title: "连接") {
-            Picker("连接方式", selection: connectionModeBinding) {
-                Text("直连").tag(false)
-                Text("SSH 隧道").tag(true)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 220)
-            .accessibilityIdentifier("sheet.connection.mode")
+    // MARK: - 基本字段
 
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                fieldLabel("名称")
-                TextField("本地开发", text: $form.name)
-                    .frame(maxWidth: .infinity)
+    private var connectionMode: some View {
+        Picker("连接方式", selection: $form.sshEnabled) {
+            Text("直连").tag(false)
+            Text("SSH 隧道").tag(true)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        .padding(.leading, fieldIndent)
+        .accessibilityIdentifier("sheet.connection.mode")
+    }
+
+    private func basicFields(errors: [Field: String]) -> some View {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
+            fieldRow("名称", error: errors[.name]) {
+                TextField("本地开发", text: editedText(\.name, field: .name))
                     .accessibilityIdentifier("sheet.connection.name")
             }
-            errorLine(.name)
 
-            HStack(alignment: .center, spacing: 10) {
+            HStack(spacing: AppSpacing.m) {
                 fieldLabel("颜色")
                 colorSwatches
                 Spacer()
@@ -135,116 +173,82 @@ struct ConnectionFormView: View {
                     .accessibilityIdentifier("sheet.connection.readonly")
             }
 
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                fieldLabel("主机")
-                TextField("127.0.0.1", text: $form.host)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityIdentifier("sheet.connection.host")
-                Text("端口")
-                    .foregroundStyle(.secondary)
-                TextField("3306", text: $form.portText)
-                    .frame(width: 80)
+            endpointRow(
+                "主机", hostError: errors[.host], portError: errors[.mysqlPort],
+                host: TextField("127.0.0.1", text: editedText(\.host, field: .host))
+                    .accessibilityIdentifier("sheet.connection.host"),
+                port: TextField("3306", text: editedText(\.portText, field: .mysqlPort))
                     .accessibilityIdentifier("sheet.connection.port")
-            }
-            errorLine(.host)
-            errorLine(.mysqlPort)
+            )
 
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                fieldLabel("用户")
-                TextField("root", text: $form.user)
-                    .frame(maxWidth: .infinity)
+            fieldRow("用户", error: errors[.user]) {
+                TextField("root", text: editedText(\.user, field: .user))
                     .accessibilityIdentifier("sheet.connection.user")
             }
-            errorLine(.user)
 
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                fieldLabel("密码")
-                SecureField("（可留空）", text: $form.password)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityIdentifier("sheet.connection.password")
-                Toggle("保存密码", isOn: $form.savePassword)
-                    .toggleStyle(.checkbox)
-            }
-
-            if form.hasStoredPassword {
-                HStack(spacing: 10) {
-                    Spacer().frame(width: labelWidth + 10)
-                    Button("清除已保存密码") {
-                        form.clearStoredPasswordRequested = true
-                        form.password = ""
-                    }
-                    .buttonStyle(.subtle)
-                    .controlSize(.small)
-                    if form.clearStoredPasswordRequested {
-                        Text("保存时清除")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
+            fieldRow("密码") {
+                HStack(alignment: .firstTextBaseline, spacing: AppSpacing.m) {
+                    SecureField("（可留空）", text: $form.password)
+                        .accessibilityIdentifier("sheet.connection.password")
+                    Toggle("保存密码", isOn: $form.savePassword)
+                        .toggleStyle(.checkbox)
+                }
+                if form.hasStoredPassword {
+                    HStack(spacing: AppSpacing.s) {
+                        Button("清除已保存密码") {
+                            form.clearStoredPasswordRequested = true
+                            form.password = ""
+                        }
+                        .buttonStyle(.subtle)
+                        .controlSize(.small)
+                        if form.clearStoredPasswordRequested {
+                            Text("保存时清除")
+                                .font(AppFont.caption)
+                                .foregroundStyle(.orange)
+                        }
                     }
                 }
             }
 
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                fieldLabel("数据库")
-                TextField("", text: $form.database)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityIdentifier("sheet.connection.database")
-                Text("（可留空）")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            DisclosureGroup(isExpanded: $showAdvanced) {
-                mysqlConnectionFields
-                    .padding(.top, 6)
-            } label: {
-                HStack(spacing: 6) {
-                    Text("高级选项")
-                    if hasAdvancedIssue {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.red)
-                    }
+            fieldRow("数据库") {
+                HStack(alignment: .firstTextBaseline, spacing: AppSpacing.m) {
+                    TextField("", text: $form.database)
+                        .accessibilityIdentifier("sheet.connection.database")
+                    hint("（可留空）")
                 }
-            }
-            .font(AppFont.body)
-            .accessibilityIdentifier("sheet.connection.advanced")
-        }
-    }
-
-    private var hasAdvancedIssue: Bool {
-        issues.contains { issue in
-            switch issue.field {
-            case .connectTimeout, .queryTimeout, .keepAliveInterval: return true
-            default: return false
             }
         }
     }
 
     private var colorSwatches: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: AppSpacing.xxs) {
             ForEach(ConnectionColor.allCases, id: \.self) { color in
+                let selected = form.color == color
                 Button {
                     form.color = color
                 } label: {
                     Circle()
                         .fill(color.swatchColor)
-                        .frame(width: 16, height: 16)
-                        .overlay(
-                            Circle()
-                                .stroke(
-                                    form.color == color ? Color.accentColor : Color.primary.opacity(0.15),
-                                    lineWidth: form.color == color ? 2 : 1
-                                )
-                        )
+                        .frame(width: AppSpacing.xl, height: AppSpacing.xl)
+                        .overlay {
+                            Circle().strokeBorder(selected ? Color.accentColor : AppColor.rowSeparator)
+                        }
                         .overlay {
                             if color == .none {
                                 Image(systemName: "slash")
-                                    .font(.system(size: 7))
+                                    .font(AppFont.caption)
                                     .foregroundStyle(.secondary)
                             }
                         }
+                        .padding(AppSpacing.xxs)
+                        .background(
+                            selected ? Color.accentColor.opacity(0.12) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: AppRadius.s)
+                        )
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
                 .help(color.displayName)
                 .accessibilityLabel(color.displayName)
                 .accessibilityIdentifier("sheet.connection.color.\(color.rawValue)")
@@ -252,69 +256,85 @@ struct ConnectionFormView: View {
         }
     }
 
-    private var mysqlConnectionFields: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                fieldLabel("字符集")
-                Picker("", selection: $form.charset) {
-                    ForEach(charsetOptions, id: \.self) { charset in
-                        Text(charset).tag(charset)
+    // MARK: - 高级选项
+
+    private var charsetOptions: [String] {
+        let options = ConnectionFormState.commonCharsets
+        return options.contains(form.charset) ? options : [form.charset] + options
+    }
+
+    private func advancedFields(errors: [Field: String]) -> some View {
+        DisclosureGroup(isExpanded: $showAdvanced) {
+            VStack(alignment: .leading, spacing: AppSpacing.s) {
+                fieldRow("字符集") {
+                    Picker("", selection: $form.charset) {
+                        ForEach(charsetOptions, id: \.self) { charset in
+                            Text(charset).tag(charset)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 140)
+                }
+
+                fieldRow("Socket") {
+                    HStack(alignment: .firstTextBaseline, spacing: AppSpacing.m) {
+                        TextField("", text: $form.unixSocket)
+                        hint("（可留空；填了优先于主机端口）")
                     }
                 }
-                .labelsHidden()
-                .frame(width: 140)
-            }
 
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                fieldLabel("Socket")
-                TextField("", text: $form.unixSocket)
-                    .frame(width: 300)
-                Text("（可留空；填了优先于主机端口）")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+                HStack(alignment: .firstTextBaseline, spacing: AppSpacing.l) {
+                    Toggle("使用 SSL", isOn: $form.useSSL)
+                        .toggleStyle(.checkbox)
+                    Toggle("跳过证书校验", isOn: $form.skipCertificateVerification)
+                        .toggleStyle(.checkbox)
+                        .disabled(!form.useSSL)
+                    hint("服务器用自签证书时才勾")
+                }
+                .padding(.leading, fieldIndent)
 
-            HStack(spacing: 20) {
-                Spacer()
-                    .frame(width: labelWidth + 10)
-                Toggle("使用 SSL", isOn: $form.useSSL)
-                    .toggleStyle(.checkbox)
-                Toggle("跳过证书校验", isOn: $form.skipCertificateVerification)
-                    .toggleStyle(.checkbox)
-                    .disabled(!form.useSSL)
-                Text("服务器用自签证书时才勾")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-            }
+                fieldRow("连接超时", error: errors[.connectTimeout]) {
+                    secondsField("10", text: editedText(\.connectTimeoutText, field: .connectTimeout))
+                }
 
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                fieldLabel("连接超时")
-                TextField("10", text: $form.connectTimeoutText)
-                    .frame(width: 70)
-                Text("秒")
-                Text("查询超时")
-                    .padding(.leading, 20)
-                TextField("300", text: $form.queryTimeoutText)
-                    .frame(width: 70)
-                Text("秒")
-                Spacer()
-            }
-            errorLine(.connectTimeout)
-            errorLine(.queryTimeout)
+                fieldRow("查询超时", error: errors[.queryTimeout]) {
+                    secondsField("300", text: editedText(\.queryTimeoutText, field: .queryTimeout))
+                }
 
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Spacer()
-                    .frame(width: labelWidth + 10)
-                Toggle("保持连接活跃（每", isOn: $form.keepAlive)
-                    .toggleStyle(.checkbox)
-                TextField("30", text: $form.keepAliveIntervalText)
-                    .frame(width: 56)
-                    .disabled(!form.keepAlive)
-                Text("秒发送心跳）")
-                Spacer()
+                VStack(alignment: .leading, spacing: AppSpacing.xxs) {
+                    HStack(alignment: .firstTextBaseline, spacing: AppSpacing.xs) {
+                        Toggle("保持连接活跃（每", isOn: $form.keepAlive)
+                            .toggleStyle(.checkbox)
+                        TextField("30", text: editedText(\.keepAliveIntervalText, field: .keepAliveInterval))
+                            .frame(width: portWidth)
+                            .disabled(!form.keepAlive)
+                        Text("秒发送心跳）")
+                    }
+                    errorLine(errors[.keepAliveInterval])
+                }
+                .padding(.leading, fieldIndent)
             }
-            errorLine(.keepAliveInterval)
+        } label: {
+            HStack(spacing: AppSpacing.s) {
+                Text("高级选项")
+                if !showAdvanced {
+                    if errors.keys.contains(where: isAdvanced) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(AppFont.caption)
+                            .foregroundStyle(.red)
+                    }
+                    hint("字符集 · Socket · SSL · 超时 · 心跳")
+                }
+            }
+        }
+        .disclosureGroupStyle(AdvancedDisclosureStyle())
+    }
+
+    private func secondsField(_ prompt: String, text: Binding<String>) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: AppSpacing.xs) {
+            TextField(prompt, text: text)
+                .frame(width: portWidth)
+            hint("秒")
         }
     }
 
@@ -324,52 +344,31 @@ struct ConnectionFormView: View {
         !form.sshEnabled || form.sshUseConfigAlias
     }
 
-    private var sshCard: some View {
-        FormCard(title: "SSH 隧道") {
-            sshConnectionFields
-            sshAuthenticationFields
-            sshAliasFields
-        }
-    }
+    private func sshFields(errors: [Field: String]) -> some View {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
+            Text("SSH 隧道")
+                .font(AppFont.body.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
 
-    private var sshConnectionFields: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                fieldLabel("SSH 主机")
-                TextField("bastion.example.com", text: $form.sshHost)
-                    .frame(width: 280)
-                    .disabled(!form.sshEnabled)
-                Text("端口")
-                TextField("22", text: $form.sshPortText)
-                    .frame(width: 70)
+            endpointRow(
+                "SSH 主机", hostError: errors[.sshHost], portError: errors[.sshPort],
+                host: TextField("bastion.example.com", text: editedText(\.sshHost, field: .sshHost))
+                    .disabled(!form.sshEnabled),
+                port: TextField("22", text: editedText(\.sshPortText, field: .sshPort))
+                    .disabled(sshFieldsDisabled)
+            )
+
+            fieldRow("SSH 用户", error: errors[.sshUser]) {
+                TextField("deploy", text: editedText(\.sshUser, field: .sshUser))
                     .disabled(sshFieldsDisabled)
             }
-            errorLine(.sshHost)
-            errorLine(.sshPort)
 
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                fieldLabel("SSH 用户")
-                TextField("deploy", text: $form.sshUser)
-                    .frame(width: 280)
-                    .disabled(sshFieldsDisabled)
-            }
-            errorLine(.sshUser)
-        }
-    }
-
-    private var sshAuthenticationFields: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                fieldLabel("认证方式")
+            fieldRow("认证方式") {
                 Picker("", selection: $form.sshAuthMethod) {
                     ForEach(SSHAuthMethod.allCases, id: \.self) { method in
-                        HStack(spacing: 6) {
+                        HStack(spacing: AppSpacing.xs) {
                             Text(method.displayName)
-                            if let note = method.formNote {
-                                Text(note)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
+                            if let note = method.formNote { hint(note) }
                         }
                         .tag(method)
                     }
@@ -380,64 +379,54 @@ struct ConnectionFormView: View {
             }
 
             if form.sshAuthMethod == .privateKey, !form.sshUseConfigAlias {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    fieldLabel("私钥")
-                    TextField("~/.ssh/id_ed25519", text: $form.sshPrivateKeyPath)
-                        .font(.system(.body, design: .monospaced))
-                        .frame(width: 300)
-                        .disabled(!form.sshEnabled)
-                    Button("选择…") { isPrivateKeyPickerPresented = true }
-                        .disabled(!form.sshEnabled)
+                fieldRow("私钥", error: errors[.privateKeyPath]) {
+                    HStack(alignment: .firstTextBaseline, spacing: AppSpacing.m) {
+                        TextField("~/.ssh/id_ed25519", text: editedText(\.sshPrivateKeyPath, field: .privateKeyPath))
+                            .font(AppFont.body.monospaced())
+                            .disabled(!form.sshEnabled)
+                        Button("选择…") { isPrivateKeyPickerPresented = true }
+                            .buttonStyle(.subtle)
+                            .disabled(!form.sshEnabled)
+                    }
                 }
-                errorLine(.privateKeyPath)
             }
 
             if form.sshAuthMethod == .password, !form.sshUseConfigAlias {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    fieldLabel("密码")
+                fieldRow("密码") {
                     SecureField("（SSH 账号密码）", text: $form.sshPassword)
-                        .frame(width: 300)
                         .disabled(!form.sshEnabled)
                 }
             }
-        }
-    }
 
-    private var sshAliasFields: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Spacer()
-                    .frame(width: labelWidth + 10)
+            VStack(alignment: .leading, spacing: AppSpacing.xxs) {
                 Toggle("使用 ssh config 别名", isOn: $form.sshUseConfigAlias)
                     .toggleStyle(.checkbox)
                     .disabled(!form.sshEnabled)
-                Spacer()
+                if form.sshUseConfigAlias {
+                    hint("别名模式下主机、端口、用户与密钥由 ~/.ssh/config 决定，界面里不再单独填写。")
+                }
             }
-            if form.sshUseConfigAlias {
-                Text("别名模式下主机、端口、用户与密钥由 ~/.ssh/config 决定，界面里不再单独填写。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, labelWidth + 10)
-            }
+            .padding(.leading, fieldIndent)
 
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                fieldLabel("跳板机")
-                TextField("user@proxy:22", text: $form.sshJumpHost)
-                    .frame(width: 220)
-                    .disabled(!form.sshEnabled)
-                Text("（可留空）")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            fieldRow("跳板机") {
+                HStack(alignment: .firstTextBaseline, spacing: AppSpacing.m) {
+                    TextField("user@proxy:22", text: $form.sshJumpHost)
+                        .disabled(!form.sshEnabled)
+                    hint("（可留空）")
+                }
             }
         }
     }
 
     // MARK: - 底部按钮
 
-    private var footer: some View {
-        HStack(spacing: 8) {
+    private func footer(canSave: Bool) -> some View {
+        HStack(spacing: AppSpacing.s) {
             Button {
-                validationRevealed = true
+                didAttemptTest = true
+                if validationIssues.contains(where: { isAdvanced($0.field) }) {
+                    showAdvanced = true
+                }
                 viewModel.testCurrentForm()
             } label: {
                 Label("测试连接", systemImage: "bolt.horizontal")
@@ -449,9 +438,7 @@ struct ConnectionFormView: View {
             if viewModel.isTesting {
                 ProgressView()
                     .controlSize(.small)
-                Text("正在测试…")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                hint("正在测试…")
                 Button("取消测试") { viewModel.cancelTest() }
                     .buttonStyle(.subtle)
                     .controlSize(.small)
@@ -459,11 +446,11 @@ struct ConnectionFormView: View {
             } else if let report = viewModel.testReport {
                 if report.succeeded {
                     Label("连接成功", systemImage: "checkmark.circle.fill")
-                        .font(.caption)
+                        .font(AppFont.caption)
                         .foregroundStyle(.green)
                 } else {
                     Label("连接失败", systemImage: "xmark.circle.fill")
-                        .font(.caption)
+                        .font(AppFont.caption)
                         .foregroundStyle(.red)
                 }
                 Button("详情") { viewModel.isTestPresented = true }
@@ -475,58 +462,115 @@ struct ConnectionFormView: View {
             Spacer()
 
             Button("取消") { viewModel.cancelForm() }
+                .buttonStyle(.subtle)
                 .accessibilityIdentifier("sheet.connection.cancel")
                 .keyboardShortcut(.cancelAction)
             Button("保存") {
-                Task { await viewModel.saveCurrentForm() }
+                Task { await viewModel.saveAndApplyCurrentForm() }
             }
             .buttonStyle(.borderedProminent)
             .accessibilityIdentifier("sheet.connection.save")
             .keyboardShortcut(.defaultAction)
-            .disabled(!issues.isEmpty)
+            .disabled(!canSave)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.horizontal, AppSpacing.xxl)
+        .padding(.vertical, AppSpacing.m)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(AppColor.bar)
     }
 
-    // MARK: - 小部件
+    // MARK: - 对齐与说明
 
-    private func fieldLabel(_ text: String) -> some View {
-        Text(text)
+    private var sectionRule: some View {
+        Rectangle()
+            .fill(AppColor.rowSeparator)
+            .frame(height: 1)
+            .accessibilityHidden(true)
+    }
+
+    private func fieldRow<Content: View>(
+        _ title: String, error: String? = nil, @ViewBuilder content: () -> Content
+    ) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: AppSpacing.m) {
+            fieldLabel(title)
+            VStack(alignment: .leading, spacing: AppSpacing.xxs) {
+                content()
+                errorLine(error)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func endpointRow<Host: View, Port: View>(
+        _ title: String, hostError: String?, portError: String?, host: Host, port: Port
+    ) -> some View {
+        fieldRow(title) {
+            HStack(alignment: .firstTextBaseline, spacing: AppSpacing.m) {
+                host.frame(maxWidth: .infinity)
+                Text("端口")
+                    .font(AppFont.secondary)
+                    .foregroundStyle(.secondary)
+                port.frame(width: portWidth)
+            }
+            if hostError != nil || portError != nil {
+                HStack(alignment: .firstTextBaseline, spacing: AppSpacing.m) {
+                    errorLine(hostError)
+                    Spacer(minLength: 0)
+                    errorLine(portError)
+                }
+            }
+        }
+    }
+
+    private func fieldLabel(_ title: String) -> some View {
+        Text(title)
+            .foregroundStyle(.secondary)
             .frame(width: labelWidth, alignment: .leading)
     }
 
+    private func hint(_ message: String) -> some View {
+        Text(message)
+            .font(AppFont.caption)
+            .foregroundStyle(.secondary)
+    }
+
     @ViewBuilder
-    private func errorLine(_ field: ConnectionFormIssue.Field) -> some View {
-        if validationRevealed, let message = error(field) {
+    private func errorLine(_ message: String?) -> some View {
+        if let message {
             Text(message)
-                .font(.caption)
+                .font(AppFont.caption)
                 .foregroundStyle(.red)
-                .padding(.leading, labelWidth + 10)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
 
-// MARK: - 卡片
+/// 展开的字段沿用同一标签列，不继承系统展开箭头带来的缩进。
+private struct AdvancedDisclosureStyle: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: AppSpacing.s) {
+            Button {
+                configuration.isExpanded.toggle()
+            } label: {
+                HStack(spacing: AppSpacing.xs) {
+                    Image(systemName: configuration.isExpanded ? "chevron.down" : "chevron.right")
+                        .font(AppFont.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: AppSpacing.l)
+                        .accessibilityHidden(true)
+                    configuration.label
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.subtle)
+            .controlSize(.small)
+            .accessibilityValue(configuration.isExpanded ? "已展开" : "已折叠")
+            .accessibilityIdentifier("sheet.connection.advanced")
 
-private struct FormCard<Content: View>: View {
-    let title: String
-    let content: Content
-
-    init(title: String, @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.content = content()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.headline)
-            Divider()
-            content
+            if configuration.isExpanded {
+                configuration.content
+            }
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: AppRadius.l))
     }
 }

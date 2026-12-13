@@ -15,7 +15,7 @@ struct RowInspectorView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Divider()
+            AppSeparator()
             content
         }
         .background(AppColor.inspector)
@@ -26,43 +26,25 @@ struct RowInspectorView: View {
     // MARK: 顶部
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: AppSpacing.xs) {
                 Text("字段")
                     .font(AppFont.body)
                     .fontWeight(.semibold)
                 Text(countText)
                     .font(AppFont.caption)
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
                 Spacer()
             }
+            .frame(height: AppMetrics.workspaceBarHeight - 1)
 
             if showsSearch {
-                HStack(spacing: 5) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                    TextField("搜索字段", text: $searchText)
-                        .accessibilityIdentifier("inspector.search")
-                        .textFieldStyle(.plain)
-                        .font(AppFont.caption)
-                        .focused($searchFocused)
-                    if !searchText.isEmpty {
-                        Button {
-                            searchText = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("清除搜索")
-                        .accessibilityIdentifier("inspector.search.clear")
-                    }
-                }
-                .padding(.horizontal, AppSpacing.xs)
-                .padding(.vertical, AppSpacing.xxs)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: AppRadius.s))
+                AppSearchField(
+                    prompt: "搜索字段", identifier: "inspector.search",
+                    text: $searchText, isFocused: $searchFocused
+                )
+                .padding(.bottom, AppSpacing.xs)
             }
 
             if let reason = readOnlyReason {
@@ -74,10 +56,10 @@ struct RowInspectorView: View {
                 }
                 .font(AppFont.caption)
                 .foregroundStyle(.orange)
+                .padding(.bottom, AppSpacing.xs)
             }
         }
         .padding(.horizontal, InspectorMetrics.textInset)
-        .padding(.vertical, AppSpacing.xs)
     }
 
     /// 字段少的时候不摆搜索框；开始搜索后即使字段不多也保留输入框，避免搜到一半消失。
@@ -147,10 +129,7 @@ struct RowInspectorView: View {
 
                         // 字段之间的分隔线（`14-row-inspector.md` §9）：最后一个字段下面不画。
                         if index < columns.count - 1 {
-                            // 通栏（`14-row-inspector.md` §9）：和标题下面那条 `Divider()` 同宽。
-                            Rectangle()
-                                .fill(AppColor.rowSeparator)
-                                .frame(height: 1)
+                            AppSeparator()
                         }
                     }
                 }
@@ -356,10 +335,11 @@ struct InspectorFieldRow: View {
                 .layoutPriority(1)
             Spacer(minLength: AppSpacing.xs)
             Text(column.typeDisplayText)
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
+                .font(AppFont.caption)
+                .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .help(column.typeDisplayText)
             nullButton
         }
         .padding(.leading, InspectorMetrics.fieldPadding)
@@ -449,7 +429,7 @@ struct InspectorFieldRow: View {
     /// 值只有**聚焦**才出输入框外观：悬停就摆出白底 + 描边，看着像已经进入编辑。
     private var fieldBackground: Color {
         guard isEditable, isFocused else { return .clear }
-        return Color(nsColor: .textBackgroundColor)
+        return AppColor.content
     }
 
     private var fieldBorder: Color {

@@ -27,11 +27,15 @@ struct ObjectTreeSidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            DatabaseSwitcher(session: session)
-
-            searchField
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+            VStack(spacing: AppSpacing.xs) {
+                DatabaseSwitcher(session: session)
+                AppSearchField(
+                    prompt: "搜索表、视图…", identifier: "sidebar.search",
+                    text: $searchText, isFocused: $searchFocused
+                )
+            }
+            .padding(.horizontal, AppSpacing.m)
+            .padding(.vertical, AppSpacing.xs)
 
             truncatedHint
             objectTree
@@ -51,42 +55,16 @@ struct ObjectTreeSidebar: View {
         }
     }
 
-    // MARK: 搜索框
-
-    private var searchField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-            TextField("搜索表、视图…", text: $searchText)
-                .textFieldStyle(.plain)
-                .focused($searchFocused)
-                .accessibilityIdentifier("sidebar.search")
-            if !searchText.isEmpty {
-                Button {
-                    searchText = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(AppColor.content)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-    }
-
     // MARK: 提示条
 
     @ViewBuilder
     private var truncatedHint: some View {
         if groups.contains(where: \.isTruncated) {
             Label(ObjectTreeModel.truncationHint, systemImage: "exclamationmark.circle")
-                .font(.caption)
+                .font(AppFont.caption)
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 10)
-                .padding(.bottom, 6)
+                .padding(.horizontal, AppSpacing.m)
+                .padding(.bottom, AppSpacing.xs)
         }
     }
 
@@ -137,19 +115,18 @@ struct ObjectTreeSidebar: View {
         Button {
             toggleGroup(group.group)
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: AppSpacing.xxs) {
                 Image(systemName: isExpanded(group.group) ? "chevron.down" : "chevron.right")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(.caption2.weight(.semibold))
                     .frame(width: 12)
                 Text(group.title)
-                    .font(AppFont.secondary.weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .font(AppFont.secondary.weight(.semibold))
                 Spacer()
             }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, AppSpacing.m)
+            .padding(.vertical, AppSpacing.xxs)
             .contentShape(Rectangle())
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
         }
         .buttonStyle(.plain)
     }
@@ -172,7 +149,7 @@ struct ObjectTreeSidebar: View {
             }
             .padding(.leading, AppSpacing.xxl)
             .padding(.trailing, AppSpacing.xxs)
-            .frame(height: 27)
+            .frame(height: AppMetrics.sidebarRowHeight)
             .background {
                 if isCurrent {
                     RoundedRectangle(cornerRadius: AppRadius.m)

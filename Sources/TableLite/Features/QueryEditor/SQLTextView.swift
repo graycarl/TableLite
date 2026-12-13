@@ -13,6 +13,7 @@ import AppKit
 /// 只读场景把 `isEditable` 置 `false`。
 struct SQLTextView: NSViewRepresentable {
 
+    @Environment(\.colorSchemeContrast) private var contrast
     @Binding var text: String
     var isEditable: Bool = true
     var fontName: String = ""
@@ -46,6 +47,7 @@ struct SQLTextView: NSViewRepresentable {
         textView.isRichText = false
         textView.isEditable = isEditable
         textView.isSelectable = true
+        textView.backgroundColor = AppNSColor.content
         textView.allowsUndo = true
         textView.usesFindBar = true
         textView.isIncrementalSearchingEnabled = true
@@ -87,6 +89,7 @@ struct SQLTextView: NSViewRepresentable {
         scrollView.clipsToBounds = true
         ruler.clipsToBounds = true
         ruler.highlighter = context.coordinator.highlighter
+        ruler.usesIncreasedContrast = contrast == .increased
         ruler.isHidden = !showLineNumbers
         context.coordinator.ruler = ruler
         scrollView.verticalRulerView = ruler
@@ -125,10 +128,11 @@ struct SQLTextView: NSViewRepresentable {
         }
 
         if let ruler = context.coordinator.ruler {
+            ruler.usesIncreasedContrast = contrast == .increased
             ruler.isHidden = !showLineNumbers
             scrollView.rulersVisible = showLineNumbers
+            ruler.needsDisplay = true
         }
-        context.coordinator.ruler?.needsDisplay = true
     }
 
     // MARK: 工具
@@ -348,6 +352,7 @@ final class SQLTextEditorView: NSTextView {
 final class LineNumberRulerView: NSRulerView {
 
     weak var highlighter: SQLSyntaxHighlighter?
+    var usesIncreasedContrast = false
 
     private var textView: NSTextView? {
         scrollView?.documentView as? NSTextView
@@ -364,14 +369,15 @@ final class LineNumberRulerView: NSRulerView {
     }
 
     override func drawHashMarksAndLabels(in rect: NSRect) {
-        NSColor.controlBackgroundColor.setFill()
+        AppNSColor.sidebar.setFill()
         NSBezierPath(rect: bounds).fill()
         // 分隔线先与编辑器可视区求交再画：只画落在可视区内的那段
         // （`docs/tech-designs/10-query-editor.md` §2）。
         let scrollBounds = scrollView?.bounds ?? bounds
         let separatorRect = LineRulerGeometry.separatorRect(rulerBounds: bounds, scrollBounds: scrollBounds)
         if !separatorRect.isNull, separatorRect.height > 0 {
-            NSColor.separatorColor.setStroke()
+            let separatorColor = usesIncreasedContrast ? NSColor.separatorColor : AppNSColor.rowSeparator
+            separatorColor.setStroke()
             let separator = NSBezierPath()
             separator.move(to: NSPoint(x: separatorRect.midX, y: separatorRect.minY))
             separator.line(to: NSPoint(x: separatorRect.midX, y: separatorRect.maxY))

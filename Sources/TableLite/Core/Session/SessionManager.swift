@@ -71,6 +71,10 @@ public final class SessionManager {
         sshSecrets: SSHSecrets? = nil
     ) async throws -> ConnectionSession {
         if let existing = session(id: connection.id) {
+            // 待提交的行属于旧连接目标；即使配置早已落盘，也不能带着它们切到新目标。
+            if existing.requiresReconnect(for: connection), existing.tabs.contains(where: \.hasPendingChanges) {
+                throw SessionManagerError.pendingChangesPreventConfigurationUpdate
+            }
             activeSessionID = connection.id
             existing.sshSecretRequester = sshSecretRequester
             let needsReconnect = existing.updateConnection(connection)
@@ -123,6 +127,7 @@ public final class SessionManager {
         guard let session = session(id: id) else {
             throw SessionManagerError.sessionNotFound(id)
         }
+        session.sshSecretRequester = sshSecretRequester
         if let stored = try? services.credentials.password(for: id, kind: .mysqlPassword) {
             session.updatePassword(stored)
         }
@@ -151,6 +156,7 @@ public final class SessionManager {
         }
         let draftIDs = session.tabs.compactMap(\.kind.draftID)
         await session.close()
+        session.tabs.forEach { $0.releaseContent() }
         sessions.removeAll { $0.id == id }
         if activeSessionID == id {
             activeSessionID = sessions.first?.id
@@ -341,6 +347,7 @@ public final class SessionManager {
         await persistSessionState()
         for session in sessions {
             await session.close()
+            session.tabs.forEach { $0.releaseContent() }
         }
         await services.consoleLog.flush()
     }
