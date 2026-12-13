@@ -127,6 +127,28 @@ final class DataGridBridgeTests: XCTestCase {
         XCTAssertTrue(coordinator.viewModel.userResizedColumns.isEmpty)
     }
 
+    func testQueryResultCanvasFollowsViewportWithoutWideningColumns() throws {
+        let coordinator = QueryResultGridCoordinator(
+            columns: [TestSupport.column("name", type: .varString)],
+            rows: [[.text("a")], [.text("b")]],
+            displayContext: .default,
+            fontSize: 13,
+            alternateRowColors: true,
+            onQuickLook: { _ in }
+        )
+        let scrollView = QueryResultGridView.makeScrollView(coordinator: coordinator)
+        let table = try XCTUnwrap(coordinator.tableView)
+        let originalWidths = table.tableColumns.map(\.width)
+        let rowHeight = table.rowHeight + table.intercellSpacing.height
+
+        for width in [CGFloat(320), 640, 480] {
+            scrollView.setFrameSize(NSSize(width: width, height: 240))
+            XCTAssertEqual(scrollView.contentSize.width, width)
+            XCTAssertEqual(coordinator.gridCanvas.rowsRect.size, NSSize(width: width, height: 2 * rowHeight))
+            XCTAssertEqual(table.tableColumns.map(\.width), originalWidths)
+        }
+    }
+
     func testCoordinatorProvidesCellViews() async throws {
         let (coordinator, tableView) = try await makeCoordinator()
 

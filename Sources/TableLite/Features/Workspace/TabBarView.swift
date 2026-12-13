@@ -46,10 +46,10 @@ struct TabBarView: View {
             }
             .padding(.horizontal, AppSpacing.xs)
         }
-        .frame(height: 30)
+        .frame(height: AppMetrics.workspaceBarHeight)
         .accessibilityIdentifier("tabs.bar")
         .background(AppColor.bar)
-        .overlay(alignment: .bottom) { Divider() }
+        .overlay(alignment: .bottom) { AppSeparator() }
         .alert("重命名标签", isPresented: renamePresented) {
             TextField("标签名", text: $renameText)
             Button("确定") {

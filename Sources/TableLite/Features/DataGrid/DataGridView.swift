@@ -37,6 +37,7 @@ struct DataGridView: NSViewRepresentable {
         tableView.usesAlternatingRowBackgroundColors = false
         tableView.columnAutoresizingStyle = .noColumnAutoresizing
         tableView.style = .plain
+        tableView.backgroundColor = AppNSColor.content
         // 系统的网格线不画（它会连空白区一起画、也不受列虚拟化控制）；
         // 隔行底色与行列细线由 `GridCanvasView` 自绘（`docs/tech-designs/07-data-grid.md` §4.1）。
         tableView.gridStyleMask = []
@@ -60,14 +61,18 @@ struct DataGridView: NSViewRepresentable {
         scrollView.borderType = .noBorder
         scrollView.drawsBackground = true
         scrollView.backgroundColor = AppNSColor.content
-        // 横向滚动 / 窗口缩放要重算列窗口（见 §10.2 的水平列虚拟化）。
-        scrollView.contentView.postsBoundsChangedNotifications = true
-        NotificationCenter.default.addObserver(
-            coordinator,
-            selector: #selector(DataGridCoordinator.clipViewBoundsDidChange(_:)),
-            name: NSView.boundsDidChangeNotification,
-            object: scrollView.contentView
-        )
+        // 横向滚动与窗口缩放分别改变视口的来源点与尺寸，都要更新列窗口。
+        let clipView = scrollView.contentView
+        clipView.postsBoundsChangedNotifications = true
+        clipView.postsFrameChangedNotifications = true
+        for name in [NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification] {
+            NotificationCenter.default.addObserver(
+                coordinator,
+                selector: #selector(DataGridCoordinator.clipViewGeometryDidChange(_:)),
+                name: name,
+                object: clipView
+            )
+        }
 
         coordinator.rebuildColumns()
         coordinator.reloadAll()
@@ -437,7 +442,7 @@ final class DataGridCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         )
     }
 
-    @objc func clipViewBoundsDidChange(_ notification: Notification) {
+    @objc func clipViewGeometryDidChange(_ notification: Notification) {
         refreshColumnWindow()
         // 窗口缩放 / 拖分隔条 / 滚动都会改可视区：画布的宽度与可见行要跟着走。
         refreshGridCanvas()

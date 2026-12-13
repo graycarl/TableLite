@@ -137,14 +137,13 @@ struct QueryEditorView: View {
                     Button {
                         viewModel.executeDefault()
                     } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: AppSpacing.xxs) {
                             Image(systemName: "play.fill")
                             Text("执行")
                             Text("⌘↩")
-                                .font(.system(size: 9.5))
-                                .opacity(0.75)
+                                .font(AppFont.caption)
+                                .opacity(0.85)
                         }
-                        .padding(.horizontal, 2)
                     }
                     .buttonStyle(.borderedProminent)
                     .help("\(viewModel.defaultScope.displayName)（⌘↩）")
@@ -177,8 +176,7 @@ struct QueryEditorView: View {
                     .accessibilityValue(viewModel.defaultScope.displayName)
                     .accessibilityIdentifier("editor.scope")
                 }
-                .clipShape(RoundedRectangle(cornerRadius: AppRadius.m))
-                .shadow(color: .black.opacity(0.16), radius: 1, y: 1)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: AppRadius.m))
             }
 
             Spacer()
@@ -201,9 +199,9 @@ struct QueryEditorView: View {
             .accessibilityIdentifier("editor.more")
         }
         .padding(.horizontal, AppSpacing.m)
-        .padding(.vertical, AppSpacing.xs)
+        .frame(height: AppMetrics.inputHeight + AppSpacing.s)
         .background(AppColor.bar)
-        .overlay(alignment: .bottom) { Divider() }
+        .overlay(alignment: .bottom) { AppSeparator() }
     }
 
     private var readOnlyBanner: some View {
@@ -223,7 +221,7 @@ struct QueryEditorView: View {
     // MARK: 状态栏
 
     private func statusBar(_ viewModel: QueryEditorViewModel) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: AppSpacing.s) {
             if viewModel.isRunning {
                 ProgressView()
                     .controlSize(.small)
@@ -234,7 +232,6 @@ struct QueryEditorView: View {
                     .monospacedDigit()
             } else {
                 Text("就绪")
-                    .foregroundStyle(.secondary)
             }
             if viewModel.showsLargeResultHint {
                 Text("结果较大，可随时停止")
@@ -250,12 +247,13 @@ struct QueryEditorView: View {
                     .foregroundStyle(draft.isWarning ? Color.orange : Color.secondary)
             }
         }
-        .font(.callout)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 5)
-        .frame(height: 26)
+        .font(AppFont.secondary)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .padding(.horizontal, AppSpacing.l)
+        .frame(height: AppMetrics.workspaceBarHeight)
         .background(AppColor.bar)
-        .overlay(alignment: .top) { Divider() }
+        .overlay(alignment: .top) { AppSeparator() }
     }
 
     private func doneSummary(_ viewModel: QueryEditorViewModel) -> String {
@@ -298,15 +296,19 @@ struct QueryEditorView: View {
         let ratio = environment.preferences.editorResultSplitRatio
         let minEditor: CGFloat = 100
         let minResult: CGFloat = 120
-        let available = max(0, totalHeight - 26)
+        let available = splitContentHeight(in: totalHeight)
         let proposed = available * ratio
         return min(max(proposed, minEditor), max(minEditor, available - minResult))
     }
 
     private func adjustSplit(delta: CGFloat, totalHeight: CGFloat) {
-        let available = max(1, totalHeight - 26)
+        let available = max(1, splitContentHeight(in: totalHeight))
         let ratio = environment.preferences.editorResultSplitRatio + Double(delta / available)
         environment.preferences.editorResultSplitRatio = ratio
+    }
+
+    private func splitContentHeight(in totalHeight: CGFloat) -> CGFloat {
+        max(0, totalHeight - AppMetrics.workspaceBarHeight - VerticalResizeHandle.height)
     }
 
     // MARK: 脚本文件
@@ -343,6 +345,7 @@ struct QueryEditorView: View {
 
 /// 编辑区 / 结果区之间的可拖拽分隔条。
 struct VerticalResizeHandle: View {
+    static let height = AppSpacing.s
 
     var onDrag: (CGFloat) -> Void
 
@@ -351,7 +354,7 @@ struct VerticalResizeHandle: View {
     var body: some View {
         Rectangle()
             .fill(Color.clear)
-            .frame(height: 8)
+            .frame(height: Self.height)
             .overlay(
                 RoundedRectangle(cornerRadius: 2)
                     .fill(Color.secondary.opacity(0.4))

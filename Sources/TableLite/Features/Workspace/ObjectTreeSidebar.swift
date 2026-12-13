@@ -27,14 +27,15 @@ struct ObjectTreeSidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            DatabaseSwitcher(session: session)
-
-            AppSearchField(
-                prompt: "搜索表、视图…", identifier: "sidebar.search",
-                text: $searchText, isFocused: $searchFocused
-            )
+            VStack(spacing: AppSpacing.xs) {
+                DatabaseSwitcher(session: session)
+                AppSearchField(
+                    prompt: "搜索表、视图…", identifier: "sidebar.search",
+                    text: $searchText, isFocused: $searchFocused
+                )
+            }
             .padding(.horizontal, AppSpacing.m)
-            .padding(.vertical, AppSpacing.s)
+            .padding(.vertical, AppSpacing.xs)
 
             truncatedHint
             objectTree
@@ -60,10 +61,10 @@ struct ObjectTreeSidebar: View {
     private var truncatedHint: some View {
         if groups.contains(where: \.isTruncated) {
             Label(ObjectTreeModel.truncationHint, systemImage: "exclamationmark.circle")
-                .font(.caption)
+                .font(AppFont.caption)
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 10)
-                .padding(.bottom, 6)
+                .padding(.horizontal, AppSpacing.m)
+                .padding(.bottom, AppSpacing.xs)
         }
     }
 
@@ -148,7 +149,7 @@ struct ObjectTreeSidebar: View {
             }
             .padding(.leading, AppSpacing.xxl)
             .padding(.trailing, AppSpacing.xxs)
-            .frame(height: 27)
+            .frame(height: AppMetrics.sidebarRowHeight)
             .background {
                 if isCurrent {
                     RoundedRectangle(cornerRadius: AppRadius.m)

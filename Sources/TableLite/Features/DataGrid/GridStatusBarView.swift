@@ -22,13 +22,13 @@ struct GridStatusBarView: View {
             if let hint = viewModel.uneditableStatusText {
                 banner(text: hint, systemImage: uneditableIcon, tint: .orange)
             }
-            Divider()
+            AppSeparator()
             controls
         }
     }
 
     private var controls: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: AppSpacing.xxs) {
             countMenu
 
             if viewModel.isMetadataLoaded && viewModel.isEditable {
@@ -65,7 +65,7 @@ struct GridStatusBarView: View {
                 largeFieldChip(summary)
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: AppSpacing.xxs)
 
             Button {
                 viewModel.toggleFilterVisible()
@@ -98,8 +98,8 @@ struct GridStatusBarView: View {
             .help("导出当前过滤条件下的全部数据（⇧⌘E）")
             .accessibilityIdentifier("grid.statusbar.export")
         }
-        .padding(.horizontal, 10)
-        .frame(height: 30)
+        .padding(.horizontal, AppSpacing.m)
+        .frame(height: AppMetrics.workspaceBarHeight)
         .background(AppColor.bar)
     }
 

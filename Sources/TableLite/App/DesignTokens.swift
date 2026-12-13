@@ -81,6 +81,31 @@ enum AppColor {
     static let rowSeparator = Color(nsColor: AppNSColor.rowSeparator)
 }
 
+/// 横向区域边界，颜色与面板拖拽边、网格行线一致。
+struct AppSeparator: View {
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        Rectangle()
+            .fill(contrast == .increased ? Color(nsColor: .separatorColor) : AppColor.rowSeparator)
+            .frame(height: 1)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    func appInputSurface(isFocused: Bool = false) -> some View {
+        self
+            .background(AppColor.content, in: RoundedRectangle(cornerRadius: AppRadius.m))
+            .overlay {
+                RoundedRectangle(cornerRadius: AppRadius.m)
+                    .strokeBorder(isFocused ? Color.accentColor : AppColor.rowSeparator)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
 /// 置于侧栏或连接列表的低对比背景之上，同系统外观一起切换。
 struct AppSearchField: View {
     let prompt: String
@@ -112,13 +137,8 @@ struct AppSearchField: View {
         }
         .font(AppFont.body)
         .padding(.horizontal, AppSpacing.s)
-        .frame(height: 28)
-        .background(AppColor.content, in: RoundedRectangle(cornerRadius: AppRadius.m))
-        .overlay {
-            RoundedRectangle(cornerRadius: AppRadius.m)
-                .strokeBorder(isFocused ? Color.accentColor : AppColor.rowSeparator)
-                .allowsHitTesting(false)
-        }
+        .frame(height: AppMetrics.inputHeight)
+        .appInputSurface(isFocused: isFocused)
     }
 }
 
@@ -144,6 +164,9 @@ enum AppImage {
 /// 尺寸刻度：表格行高、侧栏行高、工具栏控件高度。
 enum AppMetrics {
     static let tableRowHeight: CGFloat = 26
+    static let sidebarRowHeight: CGFloat = 27
+    static let inputHeight: CGFloat = 28
+    static let workspaceBarHeight: CGFloat = 30
 }
 
 /// 次级操作按钮（按钮第三档，`06-ui-layer.md` §10）。
